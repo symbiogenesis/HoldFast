@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as scalar from "./scalar.mjs";
-import { MAX_BLOCK_DEPTH } from "./scalar.mjs";
+import { MAX_BLOCK_DEPTH, MAX_EXPRESSION_DEPTH } from "./scalar.mjs";
 import { MAX_EMITTED_GALLINA_BYTES, MAX_NAT_VALUE, utf8Bytes, HoldFastError } from "./source.mjs";
 import { parsePureModule } from "./pure-parser.mjs";
 import { PureFacts } from "./pure-facts.mjs";
@@ -14,8 +14,34 @@ import {
   addPureCounterexample,
 } from "./pure-eval.mjs";
 
-function pureProofTerm(rendered, decided) {
-  return decided?.knownNat == null ? rendered : gallinaStaticValue(decided.knownNat);
+function pureProofTerm({ term, knownNat }) {
+  return knownNat == null ? term : gallinaStaticValue(knownNat);
+}
+
+function checkTermSize(bytes, site) {
+  if (bytes > MAX_EMITTED_GALLINA_BYTES) {
+    throw new HoldFastError("limit", site.line, site.column, "pure translation exceeds its output byte budget");
+  }
+}
+
+// Specialization can expand a shallow call into a deeper checked expression.
+function boundedExpression(type, term, children, site) {
+  checkTermSize(term.length, site);
+  const depth = 1 + children.reduce((max, child) => Math.max(max, child.depth), 0);
+  if (depth > MAX_EXPRESSION_DEPTH) {
+    throw new HoldFastError("limit", site.line, site.column, `expression exceeds depth ${MAX_EXPRESSION_DEPTH}`);
+  }
+  return { type, term, depth };
+}
+
+function bindPureLocals(bindings, body) {
+  // Each let closes its scope. Only a direct return keeps the body's facts.
+  for (let i = bindings.length - 1; i >= 0; i -= 1) {
+    const { name, value, site } = bindings[i];
+    const term = `(let ${name} := ${value.term} in ${body.term})`;
+    body = boundedExpression(body.type, term, [value, body], site);
+  }
+  return body;
 }
 
 function gallinaType(valueType) {
@@ -32,22 +58,10 @@ function gallinaStaticValue(value) {
 function inferPureExpression(item, env, constants, signatures, evaluator, runtimeNames, facts, premises = []) {
   if (item.kind === "nat") {
     const knownNat = BigInt(String(item.value).replace(/_/g, ""));
-    return ["Nat", gallinaStaticValue(knownNat), { knownNat, natLowerBound: knownNat }];
+    return { type: "Nat", term: gallinaStaticValue(knownNat), depth: 1, knownNat, natLowerBound: knownNat };
   }
   if (item.kind === "bool") {
-    return ["bool", item.value ? scalar.TRUE : scalar.FALSE, { knownBool: item.value }];
-  }
-  if (item.kind === "group") {
-    return inferPureExpression(
-      item.children[0],
-      env,
-      constants,
-      signatures,
-      evaluator,
-      runtimeNames,
-      facts,
-      premises
-    );
+    return { type: "bool", term: gallinaStaticValue(item.value), depth: 1, knownBool: item.value };
   }
   if (item.kind === "name") {
     const name = String(item.value);
@@ -55,10 +69,10 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
     if (local !== undefined) {
       const [type, value, symbolId, , renderedName, bindingFacts] = local;
       if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
-      const knownNat = type === "Nat" && typeof value === "bigint" ? value : null;
-      let decided = knownNat === null ? bindingFacts : { knownNat, natLowerBound: knownNat };
-      if (type === "bool" && typeof value === "boolean") decided = { ...decided, knownBool: value };
-      return [type, renderedName || `v_${name}`, decided];
+      const reference = { ...bindingFacts, type, term: renderedName || `v_${name}`, depth: 1 };
+      if (value == null) return reference;
+      return type === "Nat" ? { ...reference, knownNat: value, natLowerBound: value }
+        : { ...reference, knownBool: value };
     }
     const constant = constants.get(name);
     if (constant !== undefined) {
@@ -66,10 +80,13 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
       if (facts && symbolId >= 0) facts.reference(symbolId, item.site);
       const decided = type === "Nat" ? { knownNat: value, natLowerBound: value }
         : { knownBool: value };
-      return [type, `c_${name}`, decided];
+      return { type, term: `c_${name}`, depth: 1, ...decided };
     }
     throw new HoldFastError("name", item.site.line, item.site.column, `unknown variable '${name}'`, name);
   }
+  const infer = (child, guards = premises) =>
+    inferPureExpression(child, env, constants, signatures, evaluator, runtimeNames, facts, guards);
+  if (item.kind === "group") return infer(item.children[0]);
   if (item.kind === "call" && item.value === scalar.SATURATING_SUB) {
     checkPureSaturatingSub(item);
   } else if (item.kind === "call") {
@@ -92,28 +109,22 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
       );
     }
     checkPureCallArguments(item, signature, facts);
-    const renderedArgs = [];
+    const checkedArgs = [];
+    let argumentBytes = 0;
     const closedStaticArgs = new Map();
     let canSpecialize = signature.constParameterIndices.size > 0;
     for (let i = 0; i < item.children.length; i += 1) {
       const child = item.children[i];
       const expected = signature.parameterTypes[i];
-      const [actual, rendered] = inferPureExpression(
-        child,
-        env,
-        constants,
-        signatures,
-        evaluator,
-        runtimeNames,
-        facts,
-        premises
-      );
-      if (actual !== expected) {
+      const argument = infer(child);
+      argumentBytes += argument.term.length;
+      checkTermSize(argumentBytes, item.site);
+      if (argument.type !== expected) {
         throw new HoldFastError(
           "type",
           item.site.line,
           item.site.column,
-          `argument ${i + 1} of '${callee}' expects ${expected}, got ${actual}`
+          `argument ${i + 1} of '${callee}' expects ${expected}, got ${argument.type}`
         );
       }
       if (signature.constParameterIndices.has(i)) {
@@ -125,7 +136,7 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
           canSpecialize = false;
         }
       }
-      renderedArgs.push(rendered);
+      checkedArgs.push(argument);
     }
     if (canSpecialize) {
       evaluator.step(item.site, evaluator.specializationDepth + 1);
@@ -139,96 +150,82 @@ function inferPureExpression(item, env, constants, signatures, evaluator, runtim
         } else {
           const fresh = `holdfast_arg_${evaluator.freshArgument}`;
           evaluator.freshArgument += 1;
-          argBindings.push([fresh, renderedArgs[i]]);
+          argBindings.push({ name: fresh, value: checkedArgs[i], site: item.site });
           specializedEnv.set(parameterName.text, [parameterType, null, -1, false, fresh]);
         }
       }
       let specializedBody;
       evaluator.specializationDepth += 1;
       try {
-        [specializedBody] = checkPureBlock(
+        specializedBody = checkPureBlock(
           signature.declaration.body, specializedEnv, new Set(specializedEnv.keys()),
           constants, signatures, evaluator, null
         );
       } finally {
         evaluator.specializationDepth -= 1;
       }
-      for (let i = argBindings.length - 1; i >= 0; i -= 1) {
-        const [fresh, argGallina] = argBindings[i];
-        specializedBody = `(let ${fresh} := ${argGallina} in ${specializedBody})`;
-      }
-      return [signature.result, specializedBody];
+      return bindPureLocals(argBindings, specializedBody);
     }
     const target = `f_${callee}`;
-    return [signature.result, renderedArgs.length > 0 ? `(${target} ${renderedArgs.join(" ")})` : target];
+    const term = checkedArgs.length ? `(${target} ${checkedArgs.map(arg => arg.term).join(" ")})` : target;
+    return boundedExpression(signature.result, term, checkedArgs, item.site);
   }
   if (item.kind === "unary") {
-    const [operandType, rendered, operand] = inferPureExpression(
-      item.children[0],
-      env,
-      constants,
-      signatures,
-      evaluator,
-      runtimeNames,
-      facts,
-      premises
-    );
-    const error = scalar.operand_error("!", "bool", operandType, operandType);
+    const operand = infer(item.children[0]);
+    const error = scalar.operand_error("!", "bool", operand.type, operand.type);
     if (error) throw new HoldFastError("type", item.site.line, item.site.column, error);
-    return ["bool", scalar.emit("!", "", operandType, rendered, ""), {
-      knownBool: scalar.logical("!", operand?.knownBool ?? null, null),
-      whenTrue: operand?.whenFalse, whenFalse: operand?.whenTrue,
-    }];
+    const term = scalar.emit("!", "", operand.type, operand.term, "");
+    return {
+      ...boundedExpression("bool", term, [operand], item.site),
+      knownBool: scalar.logical("!", operand.knownBool ?? null, null),
+      whenTrue: operand.whenFalse, whenFalse: operand.whenTrue,
+    };
   }
   const op = String(item.value);
-  const infer = (child, guards) =>
-    inferPureExpression(child, env, constants, signatures, evaluator, runtimeNames, facts, guards);
-  const [leftType, renderedLeft, left] = infer(item.children[0], premises);
-  const guard = op === "&&" ? left?.whenTrue : op === "||" ? left?.whenFalse : null;
-  const [rightType, renderedRight, right] = infer(item.children[1], guard ? [...premises, ...guard] : premises);
-  const rule = scalar.scalarOperator(op);
-  const error = scalar.operand_error(op, rule.operand, leftType, rightType);
+  const left = infer(item.children[0]);
+  const guard = op === "&&" ? left.whenTrue : op === "||" ? left.whenFalse : null;
+  const right = infer(item.children[1], guard ? [...premises, ...guard] : premises);
+  const rule = scalar.scalarOperator(op, 2);
+  const error = scalar.operand_error(op, rule.operand, left.type, right.type);
   if (error) throw new HoldFastError("type", item.site.line, item.site.column, error);
-  const term = scalar.emit(op, rule.gallina, leftType, renderedLeft, renderedRight);
-  if (term.length > MAX_EMITTED_GALLINA_BYTES) {
-    throw new HoldFastError("limit", item.site.line, item.site.column, "pure translation exceeds its output byte budget");
-  }
-  const leftTerm = pureProofTerm(renderedLeft, left);
-  const rightTerm = pureProofTerm(renderedRight, right);
+  const term = scalar.emit(op, rule.gallina, left.type, left.term, right.term);
+  const leftTerm = pureProofTerm(left);
+  const rightTerm = pureProofTerm(right);
   if (rule.result === "Nat") {
     const closed = (child) => exprDependsOnSymbolic(child, env)
       ? null : evaluator.evalExpr(child, env);
-    const leftMin = left?.natLowerBound ?? 0n;
-    const rightMin = right?.natLowerBound ?? 0n;
+    const leftMin = left.natLowerBound ?? 0n;
+    const rightMin = right.natLowerBound ?? 0n;
     if (Object.hasOwn(scalar.PREMISES, op) && !scalar.justified(
-      op, leftTerm, rightTerm, leftMin, rightMin, right?.knownNat ?? null,
+      op, leftTerm, rightTerm, leftMin, rightMin, right.knownNat ?? null,
       gallinaStaticValue(0n), gallinaStaticValue(1n),
       (relation, x, y) => premises.includes(JSON.stringify(scalar.premise(relation, x, y))),
       () => closed(item.children[0]), () => closed(item.children[1])
     )) throw pureArithmeticError(item);
-    let knownNat = left?.knownNat == null || right?.knownNat == null ? null
+    let knownNat = left.knownNat == null || right.knownNat == null ? null
       : scalar.arithmetic(op, left.knownNat, right.knownNat);
     if (knownNat > MAX_NAT_VALUE) knownNat = null;
     const natLowerBound = scalar.lower_bound(op, leftMin, rightMin, knownNat, MAX_NAT_VALUE);
-    return [rule.result, term, { knownNat, natLowerBound }];
+    return { ...boundedExpression(rule.result, term, [left, right], item.site), knownNat, natLowerBound };
   }
+  const checked = boundedExpression(rule.result, term, [left, right], item.site);
   if (rule.operand === "bool") {
-    const knownBool = scalar.logical(op, left?.knownBool ?? null, right?.knownBool ?? null);
+    const knownBool = scalar.logical(op, left.knownBool ?? null, right.knownBool ?? null);
     const branch = op === "&&" ? "whenTrue" : "whenFalse";
-    return [rule.result, term, { knownBool, [branch]: [...(left?.[branch] ?? []), ...(right?.[branch] ?? [])] }];
+    return { ...checked, knownBool, [branch]: [...(left[branch] ?? []), ...(right[branch] ?? [])] };
   }
-  const natural = leftType === "Nat";
-  let lhs = natural ? left?.knownNat : left?.knownBool;
-  let rhs = natural ? right?.knownNat : right?.knownBool;
+  const natural = left.type === "Nat";
+  let lhs = natural ? left.knownNat : left.knownBool;
+  let rhs = natural ? right.knownNat : right.knownBool;
   if (natural && evaluator.specializationDepth) {
     lhs ??= evaluator.tryEvaluateGuardOperand(item.children[0], env);
     if (lhs != null) rhs ??= evaluator.tryEvaluateGuardOperand(item.children[1], env);
   }
   const knownBool = lhs == null || rhs == null ? null : scalar.comparison(op, lhs, rhs);
   const fact = relation => [JSON.stringify(scalar.premise(relation, leftTerm, rightTerm))];
-  return [rule.result, term, natural
-    ? { knownBool, whenTrue: fact(op), whenFalse: fact(scalar.inverse(op)) }
-    : { knownBool }];
+  return natural
+    ? { ...checked, knownBool, whenTrue: fact(op), whenFalse: fact(scalar.inverse(op)) }
+    : { ...checked, knownBool };
 }
 
 function checkPureBlock(
@@ -247,8 +244,9 @@ function checkPureBlock(
   }
   const localEnv = new Map(env);
   const localImmutable = new Set(immutable);
-  const bindingPairs = [];
+  const bindings = [];
   const runtimeNames = new Set();
+  const infer = item => inferPureExpression(item, localEnv, constants, signatures, evaluator, runtimeNames, facts, premises);
   for (const [name, [, value, , isConst]] of localEnv.entries()) {
     if ((value === null || value === undefined) && !isConst) runtimeNames.add(name);
   }
@@ -273,23 +271,14 @@ function checkPureBlock(
       throw new HoldFastError("name", stmt.name.site.line, stmt.name.site.column,
         `duplicate local binding '${stmt.name.text}'`);
     }
+    const initializer = infer(stmt.value);
     if (stmt.kind === "constant") {
-      const [inferredType, renderedInit, decided] = inferPureExpression(
-        stmt.value,
-        localEnv,
-        constants,
-        signatures,
-        evaluator,
-        runtimeNames,
-        facts,
-        premises
-      );
-      if (inferredType !== stmt.valueType) {
+      if (initializer.type !== stmt.valueType) {
         throw new HoldFastError(
           "type",
           stmt.name.site.line,
           stmt.name.site.column,
-          `constant '${stmt.name.text}' has type ${stmt.valueType}, got ${inferredType}`
+          `constant '${stmt.name.text}' has type ${stmt.valueType}, got ${initializer.type}`
         );
       }
       requirePureStatic(stmt.value, runtimeNames);
@@ -305,68 +294,38 @@ function checkPureBlock(
         symbolId,
         true,
         null,
-        decided,
+        initializer,
       ]);
       localImmutable.add(stmt.name.text);
       runtimeNames.delete(stmt.name.text);
-      const rhs = dependsOnSymbolic ? renderedInit : gallinaStaticValue(value);
-      bindingPairs.push([stmt.name.text, rhs]);
+      const rhs = dependsOnSymbolic ? initializer : { ...initializer, term: gallinaStaticValue(value) };
+      bindings.push({ name: `v_${stmt.name.text}`, value: rhs, site: stmt.site });
       continue;
     }
-    const [inferredType, rendered, decided] = inferPureExpression(
-      stmt.value,
-      localEnv,
-      constants,
-      signatures,
-      evaluator,
-      runtimeNames,
-      facts,
-      premises
-    );
-    if (stmt.annotation !== null && stmt.annotation !== undefined && inferredType !== stmt.annotation) {
+    if (stmt.annotation != null && initializer.type !== stmt.annotation) {
       throw new HoldFastError(
         "type",
         stmt.site.line,
         stmt.site.column,
-        `local '${stmt.name.text}' has type ${stmt.annotation}, got ${inferredType}`
+        `local '${stmt.name.text}' has type ${stmt.annotation}, got ${initializer.type}`
       );
     }
     const symbolId = facts
-      ? facts.declare(stmt.name, "variable", `${stmt.name.text}: ${inferredType}`, {
+      ? facts.declare(stmt.name, "variable", `${stmt.name.text}: ${initializer.type}`, {
           inferred: stmt.annotation === null ? null : false,
         })
       : -1;
-    localEnv.set(stmt.name.text, [inferredType, null, symbolId, false, null, decided]);
+    localEnv.set(stmt.name.text, [initializer.type, null, symbolId, false, null, initializer]);
     localImmutable.add(stmt.name.text);
     runtimeNames.add(stmt.name.text);
-    bindingPairs.push([stmt.name.text, rendered]);
+    bindings.push({ name: `v_${stmt.name.text}`, value: initializer, site: stmt.site });
   }
-  let body, resultType;
+  let body;
   if (block.terminal.kind === "return") {
-    const [inferredType, rendered] = inferPureExpression(
-      block.terminal.value,
-      localEnv,
-      constants,
-      signatures,
-      evaluator,
-      runtimeNames,
-      facts,
-      premises
-    );
-    resultType = inferredType;
-    body = rendered;
+    body = infer(block.terminal.value);
   } else {
-    const [conditionType, renderedCondition, condition] = inferPureExpression(
-      block.terminal.condition,
-      localEnv,
-      constants,
-      signatures,
-      evaluator,
-      runtimeNames,
-      facts,
-      premises
-    );
-    if (conditionType !== "bool") {
+    const condition = infer(block.terminal.condition);
+    if (condition.type !== "bool") {
       throw new HoldFastError(
         "type",
         block.terminal.site.line,
@@ -383,28 +342,24 @@ function checkPureBlock(
       evaluator,
       facts,
       [...premises, ...(guard ?? [])],
-      nesting + bindingPairs.length + 1
+      nesting + bindings.length + 1
     );
-    if (evaluator.specializationDepth && condition?.knownBool != null) {
+    if (evaluator.specializationDepth && condition.knownBool != null) {
       // The source definition has already checked both branches.
-      [body, resultType] = condition.knownBool ? checkBranch(block.terminal.thenBranch, condition.whenTrue)
+      body = condition.knownBool ? checkBranch(block.terminal.thenBranch, condition.whenTrue)
         : checkBranch(block.terminal.elseBranch, condition.whenFalse);
     } else {
-      const [thenBody, thenType] = checkBranch(block.terminal.thenBranch, condition?.whenTrue);
-      const [elseBody, elseType] = checkBranch(block.terminal.elseBranch, condition?.whenFalse);
-      if (thenType !== elseType) {
+      const thenBody = checkBranch(block.terminal.thenBranch, condition.whenTrue);
+      const elseBody = checkBranch(block.terminal.elseBranch, condition.whenFalse);
+      if (thenBody.type !== elseBody.type) {
         throw new HoldFastError("type", block.terminal.site.line, block.terminal.site.column,
           "if branches must have the same type");
       }
-      resultType = thenType;
-      body = `(if ${renderedCondition} then ${thenBody} else ${elseBody})`;
+      const term = `(if ${condition.term} then ${thenBody.term} else ${elseBody.term})`;
+      body = boundedExpression(thenBody.type, term, [condition, thenBody, elseBody], block.terminal.site);
     }
   }
-  for (let i = bindingPairs.length - 1; i >= 0; i -= 1) {
-    const [bindingName, rhs] = bindingPairs[i];
-    body = `(let v_${bindingName} := ${rhs} in ${body})`;
-  }
-  return [body, resultType];
+  return bindPureLocals(bindings, body);
 }
 
 export function translatePureSource(sourceText, collectFacts = false) {
@@ -429,7 +384,7 @@ export function checkPureModule({ sourceText, parsed, declarationSites }, collec
     }
     declarations.add(item.name.text);
     if (item.kind === "constant") {
-      const [type] = inferPureExpression(item.value, new Map(), evaluator.constants, signatures, evaluator, new Set(), facts);
+      const { type } = inferPureExpression(item.value, new Map(), evaluator.constants, signatures, evaluator, new Set(), facts);
       if (type !== item.valueType) {
         throw new HoldFastError("type", item.name.site.line, item.name.site.column,
           `constant '${item.name.text}' must be ${item.valueType}, got ${type}`);
@@ -502,13 +457,13 @@ export function checkPureModule({ sourceText, parsed, declarationSites }, collec
     ]);
     let renderedBody;
     try {
-      const [body, type] = checkPureBlock(item.body, parameterEnv, immutableNames,
+      const { term, type } = checkPureBlock(item.body, parameterEnv, immutableNames,
         evaluator.constants, signatures, evaluator, facts);
       if (type !== item.result) {
         throw new HoldFastError("type", item.body.site.line, item.body.site.column,
           `function '${item.name.text}' returns ${type}, expected ${item.result}`);
       }
-      renderedBody = body;
+      renderedBody = term;
     } catch (error) {
       if (error instanceof HoldFastError) addPureCounterexample(item, evaluator, error);
       throw error;
@@ -555,7 +510,7 @@ export function checkPureModule({ sourceText, parsed, declarationSites }, collec
 
 export function evaluatePureExpression({ constants, signatures }, expr, expected) {
   const evaluator = new PureStaticEvaluator(constants, signatures);
-  const [type] = inferPureExpression(expr, new Map(), constants, signatures, evaluator, new Set(), null);
+  const { type } = inferPureExpression(expr, new Map(), constants, signatures, evaluator, new Set(), null);
   if (type !== expected) throw new HoldFastError("type", 1, 1, `expected ${expected}, got ${type}`);
   const value = evaluator.evalExpr(expr, new Map());
   return { valueType: type, value: String(value) };
