@@ -13,6 +13,7 @@ from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import (
     HoldFastError,
     elaborate,
+    lookup_feedback,
     package_cases,
     package_selection,
     packages,
@@ -428,20 +429,17 @@ required_claims = ["Arithmetic.RecoverOffset", "Arithmetic.Offset"]
 
 
 def _client_isolation() -> None:
-    with temporary_directory(prefix="holdfast-test-client-") as directory:
-        workspace = directory / "math-packages"
-        for name in ("common", "sequences", "settings"):
-            shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
-        production = directory / "sequences.lock"
-        client = directory / "settings.lock.json"
+    with temporary_directory(prefix="holdfast-test-client-") as workspace:
+        lookup_feedback._stage(ROOT, workspace)
+        production = workspace / "sequences.lock"
+        client = workspace / lookup_feedback.LOCK
         frozen = packages.lock_package(ROOT, workspace, "sequences", "v1", production)
         packages.lock_package(ROOT, workspace, "settings", "v1", client)
-        manifest = directory / "lookup.cases.toml"
-        text = (ROOT / "examples/lookup.cases.toml").read_text(encoding="utf-8")
+        manifest = workspace / lookup_feedback.MANIFEST
+        text = manifest.read_text(encoding="utf-8")
         text += 'production_lock = "sequences.lock"\n'
         manifest.write_text(text, encoding="utf-8")
-        shutil.copyfile(ROOT / "examples/lookup.c", directory / "lookup.c")
-        baseline = directory / "passed.json"
+        baseline = workspace / "passed.json"
         result = package_selection.run(ROOT, manifest, save_baseline=baseline)
         _, replay = cast("list[dict[str, object]]", result["cases"])
         ensure(replay["production_lock_sha256"] == frozen["lock_sha256"], str(replay))
@@ -452,7 +450,7 @@ def _client_isolation() -> None:
         def run() -> None:
             package_cases.run_manifest(ROOT, manifest, names=("lookup-proof",))
 
-        manifest.write_text(text.replace("sequences.lock", "settings.lock.json"), encoding="utf-8")
+        manifest.write_text(text.replace("sequences.lock", lookup_feedback.LOCK), encoding="utf-8")
         preview = package_selection.run(ROOT, manifest, affected=baseline, list_only=True)
         _, plan = cast("list[dict[str, object]]", preview["selection"])
         ensure(plan["rerun"] is True and "production_lock" in str(plan["reason"]), str(plan))
@@ -474,7 +472,7 @@ def _client_isolation() -> None:
             run()
         ensure("changed production lowering" in str(changed.exception), str(changed.exception))
 
-        source = workspace / "settings/v1/Lookup.hf"
+        source = workspace / lookup_feedback.CALLER
         valid = source.read_bytes()
         source.write_bytes(b"module Settings.Lookup; public definition Nat Unrelated() => 1;\n")
         packages.lock_package(ROOT, workspace, "settings", "v1", client)

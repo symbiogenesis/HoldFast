@@ -14,7 +14,7 @@ from toolchain.hashing import sha256_bytes
 
 
 def _edits() -> None:
-    workspace = TOOLS.parent / "examples/math-packages"
+    workspace = TOOLS.parent
     edits = trial._edits(workspace)
     ensure(set(edits) == {trial.CALLER, trial.SEARCH, trial.SORT}, "incorrect lookup mutation inventory")
     before = (workspace / trial.CALLER).read_bytes()
@@ -78,9 +78,9 @@ def _comparison() -> None:
 
 
 def _stable_loop_proofs() -> None:
-    with temporary_directory() as folder:
-        trial._stage(TOOLS.parent, folder)
-        workspace, lock = folder / "math-packages", folder / trial.LOCK
+    with temporary_directory() as workspace:
+        trial._stage(TOOLS.parent, workspace)
+        lock = workspace / trial.LOCK
         packages.lock_package(TOOLS.parent, workspace, "settings", "v1", lock)
         # The two seeds reverse the iteration order of the local names lo and hi.
         program = (
@@ -89,7 +89,7 @@ def _stable_loop_proofs() -> None:
         )
         bundles = []
         for seed in ("1", "2"):
-            output = folder / f"{seed}.json"
+            output = workspace / f"{seed}.json"
             subprocess.run([sys.executable, "-B", "-c", program, str(workspace), str(lock), str(output)],
                            cwd=TOOLS, env={**os.environ, "PYTHONHASHSEED": seed}, check=True, timeout=120)
             bundles.append(output.read_bytes())
@@ -97,13 +97,12 @@ def _stable_loop_proofs() -> None:
 
 
 def _explain() -> None:
-    with temporary_directory() as folder:
-        trial._stage(TOOLS.parent, folder)
-        workspace = folder / "math-packages"
+    with temporary_directory() as workspace:
+        trial._stage(TOOLS.parent, workspace)
         edits = trial._edits(workspace)
         caller, provider = workspace / trial.CALLER, workspace / trial.SEARCH
         client, search = caller.read_bytes(), provider.read_bytes()
-        lock, output = folder / "edited.lock.json", folder / "bundle.json"
+        lock, output = workspace / "edited.lock.json", workspace / "bundle.json"
         output.write_bytes(b"previous build")
         build = ["build-package", str(workspace), str(lock), "--output", str(output)]
 

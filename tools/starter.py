@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = "tools/starter.py"
 RECEIPT = "manifest.json"
 COMMANDS = ("build-package", "test-package", "lock-package", "packet-example", "lsp")
-LESSON_FILES = ("lookup.md", "lookup.c", "lookup.cases.toml", "settings.lock.json")
-LESSON_PACKAGES = ("common", "sequences", "settings")
+LESSON_FILES = ("holdfast-workspace.toml", "lookup.cases.toml", "examples/lookup.md", "examples/lookup.c",
+                "examples/settings.lock.json")
+LESSON_PACKAGES = ("stdlib/common/v1", "stdlib/sequences/v1", "examples/math-packages/settings/v1")
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -40,7 +41,7 @@ def _inventory(raw: bytes, expected: str) -> dict[str, str]:
             raise TypeError("invalid release artifact entry")
         files[key] = value
     required = {LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
-                "reference/index.html", *(f"examples/{name}" for name in LESSON_FILES)}
+                "reference/index.html", *LESSON_FILES}
     if not required.issubset(files):
         raise ValueError("incomplete starter inventory")
     for name in files:
@@ -81,10 +82,8 @@ def _publish(source: Path, destination: Path, files: dict[str, str], *, receipt:
 
 
 def _lesson(files: dict[str, str]) -> dict[str, str]:
-    names = tuple(f"math-packages/{name}/v1/" for name in LESSON_PACKAGES)
-    examples = {path.removeprefix("examples/"): digest for path, digest in files.items()
-                if path.startswith("examples/")}
-    lesson = {name: digest for name, digest in examples.items() if name in LESSON_FILES or name.startswith(names)}
+    names = tuple(f"{package}/" for package in LESSON_PACKAGES)
+    lesson = {name: digest for name, digest in files.items() if name in LESSON_FILES or name.startswith(names)}
     for prefix in names:
         if f"{prefix}holdfast-package.toml" not in lesson:
             raise ValueError(f"missing lesson package: {prefix}")
@@ -145,8 +144,8 @@ def main(args: list[str]) -> int:
     elif command == "new":
         if len(extra) != 1:
             parser.error("new needs a fresh directory")
-        _publish(ROOT / "examples", Path(extra[0]), _lesson(files))
-        print(f"Open {extra[0]}/lookup.md")
+        _publish(ROOT, Path(extra[0]), _lesson(files))
+        print(f"Open {extra[0]}/examples/lookup.md")
     else:
         return _run(args)
     return 0
