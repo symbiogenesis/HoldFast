@@ -2,6 +2,8 @@
 """Controls for the [checksum loop](../toolchain/packet_clight_loop.py)."""
 
 from copy import deepcopy
+from pathlib import Path
+from threading import Barrier
 from typing import cast
 from unittest.mock import patch
 
@@ -89,8 +91,37 @@ def _recursive_check() -> None:
             packet_clight_representation._audit(work, reports, {})
 
 
+def _concurrent_contexts() -> None:
+    roots = ("first", "second", "third")
+    reports: dict[str, Record] = {module: {} for module in roots}
+    with temporary_directory() as work:
+        def check(directory: Path, modules: list[str]) -> list[str]:
+            ensure(directory == work and len(modules) == 1, "mixed standalone roots")
+            waiting.wait(timeout=10)
+            if fail:
+                raise ValueError(modules[0])
+            return modules
+
+        with (patch.object(packet_clight_representation.os, "process_cpu_count", return_value=12),
+              patch.object(packet_clight.rocq_cache, "cache_disabled", return_value=False),
+              patch.object(packet_clight, "_context", side_effect=check)):
+            waiting = Barrier(3)
+            fail = False
+            packet_clight_representation._audit(work, reports, None)
+            ensure(all(report == {"context_axioms": [name]} for name, report in reports.items()),
+                   "kernel results changed order")
+            fail = True
+            try:
+                packet_clight_representation._audit(work, reports, None)
+            except ValueError as error:
+                ensure(str(error) == "first", "wrong standalone failure")
+            else:
+                raise AssertionError("missing standalone failure")
+
+
 def cases() -> list[Case]:
     return [
+        Case("Clight standalone contexts overlap and retain root order", _concurrent_contexts),
         Case("Clight loop checks every observed statement and refuses edited guards and updates", _observations),
         Case("Clight loop binds the complete computation and typed operations", _binding),
         Case("Clight loop audits the six proof roots together and propagates refusal", _recursive_check),
