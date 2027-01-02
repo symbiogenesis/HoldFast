@@ -6479,8 +6479,7 @@ class MathElaborator {
       if (stmt.kind === "while_stmt") {
         while (true) {
           this.step(stmt.site);
-          const condition = this.evalExpr(stmt.condition, localEnv);
-          if (!condition) break;
+          if (!this.evalCondition(stmt.condition, new Map(localEnv), "while condition must be bool")) break;
           const blockResult = this.evalBlock(stmt.body, localEnv);
           if (blockResult.returned) return blockResult;
         }

@@ -1221,10 +1221,18 @@ for (const [loop, value] of [
   ["foreach (let n, let i in VCons(1, VCons(4, VCons(5, VNil<Nat>())))) { total += i * n; }", "14"],
   ["foreach (let n, let i in VNil<Nat>()) { total += i * n; }", "0"],
   ["foreach (let i in 2..5) { total += i; }", "9"],
+  ["while (total < 3) decreases 3 - total { total += 1; }", "3"],
 ]) {
   const source = `module Weight; public Nat Sum() { var total = 0; ${loop} return total; }`;
   const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum()", valueType: "Nat" });
   if (!result.ok || result.value !== value) throw new Error(`Loop result changed: ${JSON.stringify(result)}`);
+}
+for (const guard of ["0", "1"]) {
+  const source = `module Guard; public Nat F() { while (${guard}) decreases 1 { return 1; } return 0; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== "type" || !result.error.message.includes("while condition must be bool")) {
+    throw new Error(`Browser accepted a numeric while condition: ${JSON.stringify(result)}`);
+  }
 }
 for (const statement of [
   "let x = 2; x = 4;",
