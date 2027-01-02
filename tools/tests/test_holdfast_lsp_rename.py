@@ -10,6 +10,7 @@ from unittest.mock import patch
 from tests.harness import Case, ensure
 from tests.test_holdfast_lsp_projection import _error_code, _notice, _request
 from toolchain import HoldFastError, inspect_source
+from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.lsp import Server
 from toolchain.lsp_services import InspectionError
 from toolchain.protocol_json import FrameError, encode_message
@@ -124,6 +125,15 @@ def _unicode_and_branch_identity() -> None:
            and data.count(b"\r\n") == 3, "rename changed unrelated identifiers or newline bytes")
 
 
+def _rename_source_limit() -> None:
+    # Two occurrences of value allow one extra ASCII byte each at the limit.
+    server = _server(_TEXT + " " * (MAX_SOURCE_BYTES - len(_TEXT.encode()) - 2))
+    original = server.documents[_URI]
+    ensure(_error_code(_query(server, "value12")) == -32803, "oversized rename was not a resource refusal")
+    ensure(server.documents[_URI] is original and _query(server, "value1")[0].get("result") is not None,
+           "oversized rename prevented a subsequent edit at the exact byte limit")
+
+
 def _stale_and_failed_candidate() -> None:
     server = _server()
     ensure("result" in _query(server)[0], "initial candidate check failed")
@@ -185,4 +195,5 @@ def cases() -> list[Case]:
     return [Case("local rename preview and scope", _preview_and_scope),
             Case("local rename capture and namespaces", _capture_and_namespaces),
             Case("local rename Unicode and branch identities", _unicode_and_branch_identity),
+            Case("local rename checks the expanded source byte limit", _rename_source_limit),
             Case("local rename stale and failed candidates", _stale_and_failed_candidate)]

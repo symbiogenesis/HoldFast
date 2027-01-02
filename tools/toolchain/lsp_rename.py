@@ -4,7 +4,7 @@
 from bisect import bisect_right
 from dataclasses import replace
 
-from toolchain.ast import IDENTIFIER, KEYWORDS, UNSUPPORTED
+from toolchain.ast import IDENTIFIER, KEYWORDS, MAX_SOURCE_BYTES, UNSUPPORTED
 from toolchain.compiler_services import Inspector
 from toolchain.inspection_facts import (
     Inspection,
@@ -54,6 +54,9 @@ def rename(snapshot: SourceSnapshot, facts: Inspection | None, position: Positio
     occurrences = tuple(item for item in facts.occurrences if item.symbol == selected.symbol)
     edits = []
     if name != old_name:
+        difference = len(name) - len(old_name)
+        if len(snapshot.source) + difference * len(occurrences) > MAX_SOURCE_BYTES:
+            raise InspectionError("Renamed document exceeds the source budget")
         edits = [{"range": lsp_range(snapshot, item.start, item.end), "newText": name} for item in occurrences]
         source = bytearray(snapshot.source)
         replacement = name.encode("ascii")
@@ -63,7 +66,6 @@ def rename(snapshot: SourceSnapshot, facts: Inspection | None, position: Positio
         checked = validate_inspection(candidate, inspector(candidate.source))
         if checked is None or len(checked.symbols) != len(facts.symbols):
             raise InspectionError("Renamed source did not preserve checked declarations")
-        difference = len(replacement) - len(old_name.encode("ascii"))
         ends = [item.end for item in occurrences]
 
         def shifted(offset: int) -> int:
