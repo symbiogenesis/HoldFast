@@ -8,7 +8,7 @@ public record Policy<T>(Fn(T) -> Nat Canonical);
 public definition Policy<Nat> Exact() => Policy<Nat>(key => key);
 
 /// Treat only the ASCII capitals A through Z as their lowercase equivalents.
-public definition Policy<Nat> AsciiFold() => Policy<Nat>(key => if (65 <= key && key <= 90) key + 32
+public definition Policy<Nat> AsciiFold() => Policy<Nat>(key => if (65 <= key <= 90) key + 32
 else key);
 
 /// Project a key through the caller's selected policy.
@@ -36,10 +36,7 @@ public lemma SameBucket<T>(Policy<T> policy, T a, T b, Nat capacity)
     requires capacity > 0
     requires Code(policy, a) == Code(policy, b)
     ensures Bucket(policy, a, capacity) == Bucket(policy, b, capacity)
-proof
-{
-    assert Bucket(policy, a, capacity) == Bucket(policy, b, capacity) by Remainder(Code(policy, a), Code(policy, b), capacity);
-}
+proof by Remainder(Code(policy, a), Code(policy, b), capacity);
 
 /// The projected index is safe even for a one-bucket table.
 public lemma InBounds<T>(Policy<T> policy, T key, Nat capacity)

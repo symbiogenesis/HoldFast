@@ -15,7 +15,7 @@ proof
 
 /// If the cut points past the query, sortedness excludes every later key too.
 public lemma AfterGap(Fn(Nat) -> Nat keys, Nat n, Nat query, Nat cut, Nat i)
-    requires forall (Nat j, Nat k) when j <= k && k < n => keys(j) <= keys(k)
+    requires forall (Nat j, Nat k) when j <= k < n => keys(j) <= keys(k)
     requires cut <= i
     requires i < n
     requires query < keys(cut)
@@ -36,10 +36,7 @@ public definition Window<T> Slice<T>(Fn(Nat) -> T keys, Nat start, Nat limit) =>
 public lemma SliceLength<T>(Fn(Nat) -> T keys, Nat start, Nat limit)
     requires start <= limit
     ensures start + Slice(keys, start, limit).Length == limit
-proof
-{
-    assert start + Common.Length(start, limit) == limit by Common.LengthEnd(start, limit);
-}
+proof by Common.LengthEnd(start, limit);
 
 /// Every in-bounds slice access selects the original element at the shifted index.
 public lemma SliceIndex<T>(Fn(Nat) -> T keys, Nat start, Nat limit, Nat n, Nat i)

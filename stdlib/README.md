@@ -10,6 +10,7 @@ describes the full release requirements.
 | --- | --- |
 | [common](common/holdfast-package.toml) | [Math.Common](common/Common.hf) defines half-open ranges, intersections, minimum and maximum. Its laws cover empty ranges, splits, offsets and order. |
 | [helpers](helpers/holdfast-package.toml) | [Math.Values](helpers/Values.hf) transforms and chains optional values and results. [Math.Bounds](helpers/Bounds.hf) checks vector indices and divisors. [Math.Wire](helpers/Wire.hf) reads, writes and swaps 16-bit words. [Math.Text](helpers/Text.hf) checks UTF-8 slices and appends a decimal byte to a bounded builder. |
+| [wire32](wire32/holdfast-package.toml) | [Math.Wire32](wire32/Wire32.hf) reads and writes a little-endian `u32` in the first four bytes of a span. The caller proves those bytes are available. |
 | [key-policies](key-policies/holdfast-package.toml) | [Math.Keys](key-policies/Keys.hf) derives equality and bucket selection from the same projection. |
 | [selection](selection/holdfast-package.toml) | [Math.Selection](selection/Selection.hf) gathers vector elements by checked indices and proves that reversing a pair twice restores it. |
 | [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted byte spans. [PairedSort](sequences/PairedSort.hf) sorts up to three key and payload pairs and guarantees that equal keys retain their payload order. |
@@ -18,6 +19,11 @@ describes the full release requirements.
 | [collections](collections/holdfast-package.toml) | [Collections.Bytes](collections/Bytes.hf) implements bounded vectors, FIFO queues, maps, sets and counting. [Collections.Deque](collections/Deque.hf) extends the FIFO with operations at both ends. [Collections.PriorityQueue](collections/PriorityQueue.hf) pairs byte priorities with byte payloads. [Collections.HashMap](collections/HashMap.hf) stores 32-bit keys and values. |
 | [cuts](cuts/holdfast-package.toml) | [Sequences.Cuts](cuts/README.md) finds both ends of a run of equal bytes and counts matches with at most two binary searches. |
 | [rank](rank/holdfast-package.toml) | [Collections.Rank](rank/README.md) builds a Fenwick tree in place, updates counts, queries ranges and selects an observation by rank. The [median client](../examples/math-packages/quantiles/Quantiles.hf) uses four bytes of storage per bin. |
+
+The [hash map](collections/HashMap.hf) and [Fenwick tree](rank/Rank.hf)
+both pass four-byte slices to `Math.Wire32`. The map chooses which key or
+value to access. The tree computes the offset of a node. Neither operation
+requires a word-aligned address.
 
 See [bounded collections](../docs/tooling/bounded-collections.md) for storage
 requirements, examples and how each operation handles an empty or full buffer.
@@ -36,7 +42,7 @@ keep their previous assignments.
 | [queues](queues/holdfast-package.toml) | [Math.Queues](queues/README.md) proves FIFO order, batch insertion and an amortized work bound along one sequence of versions. | [Schedule tasks and retries](../examples/math-packages/worklist/Worklist.hf) |
 | [tries](tries/holdfast-package.toml) | [Math.Tries](tries/README.md) supports exact and longest-prefix lookup. Changing a binding preserves every other exact binding, including descendants. | [Withdraw a route](../examples/math-packages/routing/Table.hf) |
 | [finite-maps](finite-maps/holdfast-package.toml) | [Math.Maps](finite-maps/Maps.hf) reads and updates values over a fixed range of natural keys. A range update preserves the size and all entries outside the range. | [Apply a sequence of edits](../examples/math-packages/edits/Edits.hf) |
-| [chunks](chunks/holdfast-package.toml) | [Math.Chunks](chunks/Chunks.hf) joins and folds chains. A fold can resume after any prefix and ignore chunk boundaries. | [Continue a checksum](../examples/math-packages/digest/Digest.hf) |
+| [chunks](chunks/holdfast-package.toml) | [Math.Chunks](chunks/Chunks.hf) counts, joins and folds chains. The queue and demand-vector packages share its length function. A fold can resume after any prefix. | [Continue a checksum](../examples/math-packages/digest/Digest.hf) |
 | [arithmetic](arithmetic/holdfast-package.toml) | [Arithmetic](arithmetic/Arithmetic.hf) checks grid bounds and recovers coordinates. [Induction](arithmetic/Induction.hf) defines triangular sums and proves how to split them. | [Wrap a grid index or reduce a checksum](arithmetic/NumberTheory.hf) |
 | [divisibility](divisibility/holdfast-package.toml) | [Math.Divisibility](divisibility/Divisibility.hf) proves that divisibility is transitive and that a common divisor divides the sum. It also supplies a quotient and remainder for a positive divisor. | [Pack an extended order](../examples/math-packages/packing/Batches.hf) |
 | [walk](walk/holdfast-package.toml) | [Math.Walk](walk/Walk.hf) derives a traversal count from the row and column steps. | [Bound a clipped scan](../examples/math-packages/raster/Scan.hf) |
@@ -57,7 +63,7 @@ or [checking which variables a closure captures](../examples/math-packages/weake
 
 | Package | Modules and laws |
 | --- | --- |
-| [conversion](conversion/holdfast-package.toml) | [Tensor.Conversion](conversion/Conversion.hf) proves that dimensions with matching normal forms evaluate to the same length. |
+| [conversion](conversion/holdfast-package.toml) | [Tensor.Conversion](conversion/Conversion.hf) defines `SameNormalForm` for the shape checker and proves that a match implies equal lengths. |
 | [usage](usage/holdfast-package.toml) | [Tensor.Usage](usage/Usage.hf) counts references in dimension expressions and proves when a substitution can be skipped. |
 | [type-usage](type-usage/holdfast-package.toml) | [Tensor.Types](type-usage/Types.hf) extends reference counts and substitution to vectors, boxes and function types. |
 | [shape-equivalence](shape-equivalence/holdfast-package.toml) | [Tensor.Equivalence](shape-equivalence/Equivalence.hf) compares shapes and proves that a match preserves every interpreted dimension. |
@@ -86,6 +92,11 @@ import Math.Values { Option, Lookup, BindOption, OptionOr };
 
 public definition u16 FieldOr(Seq<u16> words, Option<Nat> index, u16 fallback) => OptionOr(BindOption(index, i => Lookup(words, i)), fallback);
 ```
+
+For a second optional source, use `FirstSome(primary, backup)` before
+`OptionOr`. A present zero takes priority over the backup. The
+[prefix map](tries/Tries.hf) uses the same rule to prefer the deepest route
+and applies `FirstSomeChain` to prove that grouping fallbacks preserves that choice.
 
 From the repository root with the [native tools](../tools/README.md#native-tooling),
 lock the example and replay its proofs. Use `python3` on Linux or in WSL.

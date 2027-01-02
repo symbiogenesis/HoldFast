@@ -44,12 +44,9 @@ public definition Outcome<T> PlusValues<T>(Outcome<T> left, Outcome<T> right) =>
 {
     Done(x) => match (right)
     {
-        Done(y) => match (x)
+        Done(y) => match ((x, y))
         {
-            Scalar(a) => match (y)
-            {
-                Scalar(b) => Done<T>(Scalar<T>(a + b)), _ => Fault<T>(),
-            }, _ => Fault<T>(),
+            (Scalar(a), Scalar(b)) => Done<T>(Scalar<T>(a + b)), _ => Fault<T>(),
         }, _ => right,
     }, _ => left,
 };
@@ -61,15 +58,19 @@ public definition Outcome<T> Select<T>(Outcome<T> test, Outcome<T> yes, Outcome<
     else no, Timeout => Timeout<T>(), _ => Fault<T>(),
 };
 
+/// Only a successful result can witness progress.
+public definition bool Produced<T>(bool vector, Outcome<T> result) => match (result)
+{
+    Done(End) => true, Done(Push(_, _)) => true, Done(_) => !vector, _ => false,
+};
+
 /// A cell needs a value for its head and a vector for its tail.
 public definition Outcome<T> Prepend<T>(Outcome<T> head, Outcome<T> tail) => match (head)
 {
     Done(x) => match (tail)
     {
-        Done(y) => match (y)
-        {
-            End => Done<T>(Push<T>(x, y)), Push(_, _) => Done<T>(Push<T>(x, y)), _ => Fault<T>(),
-        }, _ => tail,
+        Done(y) => if (Produced<T>(true, tail)) Done<T>(Push<T>(x, y))
+        else Fault<T>(), _ => tail,
     }, _ => head,
 };
 
@@ -85,13 +86,16 @@ public definition Outcome<T> Pack<T>(Outcome<T> argument) => match (argument)
     Done(x) => Done<T>(Packed<T>(x)), _ => argument,
 };
 
+/// Evaluate the argument even when the binder has grade zero.
+public definition Outcome<T> LocalValue<T>(Fn(Value<T>, Renaming.Term<T>) -> Outcome<T> next, Value<T> env, Outcome<T> argument, Renaming.Term<T> body) => match (argument)
+{
+    Done(x) => next(Push<T>(x, env), body), _ => argument,
+};
+
 /// Recursive calls bind the function itself at slot zero and the argument at one.
 public definition Outcome<T> Invoke<T>(Fn(Value<T>, Renaming.Term<T>) -> Outcome<T> next, Outcome<T> target, Outcome<T> argument) => match (target)
 {
-    Done(Function(saved, body)) => match (argument)
-    {
-        Done(x) => next(Push<T>(x, saved), body), _ => argument,
-    }, Done(Self(saved, body)) => match (argument)
+    Done(Function(saved, body)) => LocalValue<T>(next, saved, argument, body), Done(Self(saved, body)) => match (argument)
     {
         Done(x) => next(Push<T>(Self<T>(saved, body), Push<T>(x, saved)), body), _ => argument,
     }, Timeout => Timeout<T>(), _ => Fault<T>(),
@@ -101,12 +105,6 @@ public definition Outcome<T> Invoke<T>(Fn(Value<T>, Renaming.Term<T>) -> Outcome
 public definition Outcome<T> Unpack<T>(Fn(Value<T>, Renaming.Term<T>) -> Outcome<T> next, Value<T> env, Outcome<T> box, Renaming.Term<T> body) => match (box)
 {
     Done(Packed(x)) => next(Push<T>(x, env), body), Timeout => Timeout<T>(), _ => Fault<T>(),
-};
-
-/// Evaluate the argument even when the binder has grade zero.
-public definition Outcome<T> LocalValue<T>(Fn(Value<T>, Renaming.Term<T>) -> Outcome<T> next, Value<T> env, Outcome<T> argument, Renaming.Term<T> body) => match (argument)
-{
-    Done(x) => next(Push<T>(x, env), body), _ => argument,
 };
 
 /// Descend through syntax without charging fuel until entering a new body.
@@ -207,12 +205,6 @@ public definition bool Formed<T>(bool vector, Renaming.Term<T> term)
 => match (term)
 {
     Renaming.Number(n) => !vector, Renaming.Truth(b) => !vector, Renaming.Nil(element) => true, Renaming.Cons(x, y) => Formed<T>(false, x) && Formed<T>(true, y), Renaming.Lambda(q, parameter, body) => !vector, Renaming.Wrap(q, x) => !vector && Formed<T>(false, x), Renaming.Fix(q, parameter, output, body) => !vector, _ => false,
-};
-
-/// Only a successful result can witness progress.
-public definition bool Produced<T>(bool vector, Outcome<T> result) => match (result)
-{
-    Done(End) => true, Done(Push(_, _)) => true, Done(_) => !vector, _ => false,
 };
 
 /// A successful head and vector tail produce a nonempty vector.

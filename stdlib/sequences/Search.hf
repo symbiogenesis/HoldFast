@@ -78,9 +78,9 @@ public bool All(in Span<byte> keys, byte key)
     ~> reads(keys)
     requires keys.CanRead
 {
-    foreach (let i in 0usize .. keys.Length)
+    foreach (in item in keys)
     {
-        if (keys[i] != key)
+        if (item != key)
         {
             return false;
         }
