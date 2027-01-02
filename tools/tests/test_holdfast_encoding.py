@@ -54,6 +54,8 @@ Print Assumptions short_write.
                and not report.coverage["assumptions"], f"invalid assurance: {report.violations}")
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
         required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
+                    "BindNone", "BindSome", "BindOk", "BindErr", "FieldCases", "PacketLengthCases",
+                    "OptionOrSome", "OptionOrNone", "ResultOrOk", "ResultOrErr",
                     "TransposeNone", "TransposeSome", "TransposeError", "LookupCases",
                     "PreserveSuccess", "TransformError", "FrameCases", "CheckFrameSize",
                     "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "Append"}
@@ -131,10 +133,15 @@ def _refusals() -> None:
         text.write_bytes(provider)
         values = workspace / "helpers/v1/Values.hf"
         original = values.read_bytes()
-        dropped = original.replace(b"Err(error) => Err<Option<T>, E>(error)", b"Err(error) => Ok<Option<T>, E>(None<T>)")
-        ensure(original != dropped, "missing transpose failure arm")
-        values.write_bytes(dropped)
-        refuse("Math.Values")
+        for old, new in (
+            (b"Err(error) => Err<Option<T>, E>(error)", b"Err(error) => Ok<Option<T>, E>(None<T>)"),
+            (b"Some(value) => next(value)", b"Some(value) => None<U>"),
+            (b"Some(value) => value,", b"Some(value) => fallback,"),
+            (b"Ok(value) => value,", b"Ok(value) => fallback,"),
+        ):
+            ensure(old in original, f"missing values mutation: {old!r}")
+            values.write_bytes(original.replace(old, new))
+            refuse("Math.Values")
         values.write_bytes(original)
         lookup = workspace / "encoding/v1/Encoding.hf"
         client = lookup.read_bytes()
@@ -171,6 +178,8 @@ def _refusals() -> None:
         caller = client.read_bytes()
         for old, new in (
             (b"buffer.Slice(3usize, available)", b"buffer.Slice(1usize, available)"),
+            (b"Lookup(words, i)", b"Lookup(words, 0)"),
+            (b"u8.CheckedAdd(size, trailer)", b"u8.CheckedAdd(size, 0u8)"),
             (b"256u16", b"255u16"),
             (b"TextBuilder<5>", b"TextBuilder<6>"),
             (b"255u8, 1u8", b"254u8, 1u8"),

@@ -21,8 +21,10 @@
 "Collections.HashMap" = ["Clear", "Lookup", "Put", "Remove"]
 "Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead", "ReadRoute"]
 "Math.Values" = [
-    "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError",
-    "Missing", "PreserveError", "Lookup", "Narrow", "Transpose", "TransposeNone",
+    "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError", "Missing", "PreserveError",
+    "BindOption", "BindNone", "BindSome", "BindResult", "BindOk", "BindErr",
+    "OptionOr", "OptionOrSome", "OptionOrNone", "ResultOr", "ResultOrOk", "ResultOrErr",
+    "Lookup", "Narrow", "Transpose", "TransposeNone",
     "TransposeSome", "TransposeError", "TryByte", "AddBytes",
 ]
 "Math.Bounds" = [
@@ -33,7 +35,8 @@
 "Math.Selection" = ["Gather", "GatherEmpty", "Pair", "GatherPair", "RepeatValue", "ReversePair", "ReverseTwice"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
 "Client.Encoding" = [
-    "LookupByte", "TryLookupByte", "LookupCases", "Transcode", "ConversionCases", "TextCases", "CapacityCases",
+    "LookupByte", "TryLookupByte", "LookupCases", "FieldOr", "PacketLength", "FieldCases", "PacketLengthCases",
+    "Transcode", "ConversionCases", "TextCases", "CapacityCases",
 ]
 "Client.Frames" = ["FrameError", "FrameSize", "CheckFrameSize", "FrameCases"]
 
@@ -58,6 +61,10 @@
 "Math.Values.MapOption" = ["Math.Values.Missing"]
 "Math.Values.MapResult" = ["Math.Values.PreserveError"]
 "Math.Values.MapError" = ["Math.Values.PreserveSuccess", "Math.Values.TransformError"]
+"Math.Values.BindOption" = ["Math.Values.BindNone", "Math.Values.BindSome"]
+"Math.Values.BindResult" = ["Math.Values.BindOk", "Math.Values.BindErr"]
+"Math.Values.OptionOr" = ["Math.Values.OptionOrSome", "Math.Values.OptionOrNone"]
+"Math.Values.ResultOr" = ["Math.Values.ResultOrOk", "Math.Values.ResultOrErr"]
 "Math.Values.Transpose" = ["Math.Values.TransposeNone", "Math.Values.TransposeSome", "Math.Values.TransposeError"]
 "Math.Bounds.TryIndex" = ["Math.Bounds.Boundaries"]
 "Math.Bounds.ReadPair" = ["Math.Bounds.Boundaries"]
@@ -70,6 +77,8 @@
 "Client.Frames.FrameSize" = ["Client.Frames.FrameCases"]
 "Client.Encoding.LookupByte" = ["Client.Encoding.ConversionCases"]
 "Client.Encoding.TryLookupByte" = ["Client.Encoding.LookupCases"]
+"Client.Encoding.FieldOr" = ["Client.Encoding.FieldCases"]
+"Client.Encoding.PacketLength" = ["Client.Encoding.PacketLengthCases"]
 "Math.Values.TryByte" = ["Client.Encoding.ConversionCases"]
 "Math.Values.AddBytes" = ["Client.Encoding.ConversionCases"]
 "Math.Text.Slice" = ["Client.Encoding.TextCases"]
@@ -85,6 +94,11 @@
 "Sequences.Search.Find" = ["Sequences.Search.Any", "Guide.Buffer.Fill"]
 "Client.Encoding.LookupByte" = ["Math.Values.Lookup", "Math.Values.Narrow"]
 "Client.Encoding.TryLookupByte" = ["Client.Encoding.LookupByte", "Math.Values.Transpose"]
+"Client.Encoding.FieldOr" = ["Math.Values.BindOption", "Math.Values.Lookup", "Math.Values.OptionOr"]
+"Client.Encoding.PacketLength" = ["Math.Values.BindResult", "Math.Values.ResultOr", "Math.Values.AddBytes"]
+"Math.Values.BindOption" = ["Math.Values.MapOption", "Math.Values.OptionOr"]
+"Math.Values.BindResult" = ["Math.Values.MapResult", "Math.Values.ResultOr"]
+"Math.Values.ResultOr" = ["Client.Encoding.PacketLengthCases"]
 "Math.Values.MapError" = ["Client.Frames.FrameSize", "Math.Values.MapResult"]
 "Math.Bounds.TryIndex" = ["Math.Bounds.ReadPair", "Math.Values.Option", "Math.Selection.Gather"]
 "Math.Bounds.ReadPair" = ["Math.Bounds.Columns", "Math.Values.MapOption"]
