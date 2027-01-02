@@ -209,9 +209,13 @@ def _copy_atomic_file(src: Path, dst: Path) -> None:
         raise
 
 
-def _copy_artifacts(source_dir: Path, target_dir: Path, name: str) -> None:
+def _artifacts(name: str) -> tuple[str, ...]:
     stem = Path(name).stem
-    for artifact in (name, f"{stem}.vo", f"{stem}.vos", f"{stem}.glob"):
+    return name, f"{stem}.vo", f"{stem}.vos", f"{stem}.glob"
+
+
+def _copy_artifacts(source_dir: Path, target_dir: Path, name: str) -> None:
+    for artifact in _artifacts(name):
         src = source_dir / artifact
         if not src.is_file():
             continue
@@ -279,10 +283,14 @@ def _materialize_unit(
     with FileLock(active_cache / f"{unit_key}.lock", timeout=600):
         if not _cache_hit(entry, unit_key, name, source_hash):
             shutil.rmtree(entry, ignore_errors=True)
-            stage = Path(tempfile.mkdtemp(prefix=f"stage-{unit_key}-", dir=active_cache))
-            try:
+            with tempfile.TemporaryDirectory(prefix=f"stage-{unit_key}-", dir=active_cache) as tmp:
+                stage = Path(tmp)
                 for dep in transitive_deps:
-                    _copy_artifacts(unit_entries[dep], stage, dep)
+                    # The stage is private. Keep writable copies isolated from the shared cache.
+                    for artifact in _artifacts(dep):
+                        src = unit_entries[dep] / artifact
+                        if src.is_file():
+                            shutil.copyfile(src, stage / artifact)
                 for ext_vo, digest in ext_vo_deps:
                     shutil.copyfile(source_directory / ext_vo, stage / ext_vo)
                     _check_prerequisite(stage / ext_vo, digest)
@@ -290,15 +298,18 @@ def _materialize_unit(
                 _compile_unit(active_compiler, stage, name, active_compile)
                 vo_name = f"{Path(name).stem}.vo"
                 vo_digests = {vo_name: file_sha256(stage / vo_name)}
-                (stage / "receipt.json").write_text(
+                # Publish only this unit. Each prerequisite already has its own verified entry.
+                ready = stage / "ready"
+                ready.mkdir()
+                for artifact in _artifacts(name):
+                    if (stage / artifact).is_file():
+                        (stage / artifact).replace(ready / artifact)
+                (ready / "receipt.json").write_text(
                     json.dumps({"key": unit_key, "vo_sha256": vo_digests}, sort_keys=True),
                     encoding="utf-8",
                     newline="\n",
                 )
-                stage.replace(entry)
-            except BaseException:
-                shutil.rmtree(stage, ignore_errors=True)
-                raise
+                ready.replace(entry)
 
 
 def _schedule_units(
@@ -363,6 +374,7 @@ def materialize_units(
     compiler_digest: str | None = None,
     compile_fn: CompileFn | None = None,
     use_default_cache: bool = True,
+    max_workers: int | None = None,
 ) -> dict[str, str]:
     """Compile or materialize cached `.v`/`.vo` artifacts into ``directory`` and return source SHA-256 hashes."""
     if not units:
@@ -463,7 +475,8 @@ def materialize_units(
 
     if not all(cached(name) for name in names):
         # compute_unit inserts each key only after all its dependencies.
-        _schedule_units(tuple(unit_keys), sources, local_deps, materialize, inner_worker_budget(len(unit_keys)))
+        cap = len(unit_keys) if max_workers is None else min(max_workers, len(unit_keys))
+        _schedule_units(tuple(unit_keys), sources, local_deps, materialize, inner_worker_budget(cap))
         for name in names:
             if name not in completed or not cached(name):
                 raise RuntimeError(f"incomplete Rocq support build at {name}")
@@ -1190,16 +1203,15 @@ def verify_gallina_units(
     prefix: str = "holdfast-rocq-",
     timeout: int = 180,
     use_cache: bool = True,
+    replay_workers: int | None = None,
 ) -> tuple[list[str], int, int]:
-    """Materialize ``units``, run a ``Print Assumptions`` audit, and verify via ``rocqchk``."""
+    """Compile, audit assumptions and check the kernel. An explicit worker budget permits overlapping checks."""
     active_compiler = [*proofenv.rocq_command(), "-q"] if compiler is None else list(compiler)
     solver_ledger.check_prover_flags(active_compiler)
-    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
-        directory = Path(tmp)
-        t_compile_start = time.perf_counter_ns()
-        materialize_units(directory, units, compiler=active_compiler, use_default_cache=use_cache)
+
+    def audit(work: Path) -> int:
         report = compile_cached_unit(
-            directory,
+            work,
             audit_filename,
             _audit_source(audit_imports, theorem_refs),
             compiler=active_compiler,
@@ -1212,6 +1224,9 @@ def verify_gallina_units(
             )
         compile_ns = time.perf_counter_ns() - t_compile_start
         solver_ledger.audit(report.stdout, len(theorem_refs), module_name, ())
+        return compile_ns
+
+    def kernel() -> tuple[list[str], int]:
         t_chk_start = time.perf_counter_ns()
         reported_axioms = check_kernel(
             directory,
@@ -1220,7 +1235,24 @@ def verify_gallina_units(
             allowed_axioms=allowed_axioms,
             use_cache=use_cache,
         )
-        chk_ns = time.perf_counter_ns() - t_chk_start
+        return reported_axioms, time.perf_counter_ns() - t_chk_start
+
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
+        directory = Path(tmp)
+        t_compile_start = time.perf_counter_ns()
+        materialize_units(directory, units, compiler=active_compiler, use_default_cache=use_cache,
+                          max_workers=replay_workers)
+        if (replay_workers is not None and use_cache and not cache_disabled()
+                and inner_worker_budget(replay_workers) >= 2):
+            # Keep audit products out of the [kernel inputs](rocq_cache.py#check_kernel).
+            # Join in serial order even if the independent checker reports a failure first.
+            with tempfile.TemporaryDirectory(prefix=prefix) as extra, ThreadPoolExecutor(max_workers=1) as pool:
+                checked = pool.submit(kernel)
+                compile_ns = audit(shutil.copytree(directory, Path(extra) / "audit"))
+                reported_axioms, chk_ns = checked.result()
+        else:
+            compile_ns = audit(directory)
+            reported_axioms, chk_ns = kernel()
     return reported_axioms, compile_ns, chk_ns
 
 

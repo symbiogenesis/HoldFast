@@ -139,6 +139,8 @@ def _warm_join() -> None:
         calls.append(name)
         src = "Prior.vo" if name == "Base.v" else "Base.vo"
         (stage / Path(name).with_suffix(".vo")).write_bytes((stage / src).read_bytes())
+        (stage / Path(name).with_suffix(".glob")).write_bytes(b"symbols")
+        (stage / src).write_bytes(b"modified private copy")
         return subprocess.CompletedProcess(compiler, 0, "", "")
 
     with temporary_directory(prefix="holdfast-rocq-warm-") as root:
@@ -150,6 +152,12 @@ def _warm_join() -> None:
                                                   compiler_digest="c" * 64, compile_fn=compile_one)
             ensure(list(hashes) == ["Child.v", "Base.v"] and (dest / "Child.vo").read_bytes() == external,
                    "changed order or stale transitive dependency")
+            ensure((dest / "Base.vo").read_bytes() == external and (dest / "Child.glob").read_bytes() == b"symbols",
+                   "private build changed another unit or dropped compiler artifacts")
+            for receipt in (root / "cache").glob("*/receipt.json"):
+                files = {f.name for f in receipt.parent.iterdir()}
+                ensure(any(files == {"receipt.json", f"{stem}.v", f"{stem}.vo", f"{stem}.glob"}
+                           for stem in ("Child", "Base")), f"cache retained build inputs: {files}")
 
         build("cold", b"before")
         with patch.object(rocq_cache, "_schedule_units", side_effect=AssertionError("scheduled a warm closure")):
@@ -170,8 +178,69 @@ def _kernel_join() -> None:
             with patch.object(rocq_cache, "inner_worker_budget", return_value=workers):
                 axioms, _, _ = rocq_cache.verify_gallina_units(
                     units, audit_imports=("Total",), theorem_refs=("Total.sum_ok",), module_name="Total",
+                    replay_workers=workers,
                 )
             ensure(not axioms, f"unexpected assumptions after the join: {axioms}")
+
+
+def _parallel_audit() -> None:
+    units = [("A.v", b"Definition one := 1."), ("B.v", b"Require Import A. Definition two := one + 1.")]
+
+    def replay(fault: str, *, bypass: bool = False, workers: int = 2) -> None:
+        parallel = not bypass and workers > 1
+        joined = threading.Barrier(2, timeout=10) if parallel else None
+        seen: list[str] = []
+
+        def materialize(work: Path, sources: list[tuple[str, bytes]], **options: object) -> None:
+            ensure(sources == units and options["max_workers"] == 4, "lost the protected build budget or sources")
+            for name, data in sources:
+                (work / name).write_bytes(data)
+                (work / name).with_suffix(".vo").write_bytes(b"checked " + data)
+
+        def audit(work: Path, name: str, script: bytes, **options: object) -> subprocess.CompletedProcess[str]:
+            seen.append("audit")
+            ensure(name == "Audit.v" and options["timeout"] == 600, "changed audit invocation")
+            ensure(script == b"Require Import A B.\nPrint Assumptions A.one.\nPrint Assumptions B.two.\n",
+                   "changed import or assumption coverage")
+            ensure((work / "B.vo").read_bytes() == b"checked " + units[1][1], "audit got different objects")
+            (work / "Audit.vo").write_bytes(b"private")
+            if joined is not None:
+                joined.wait()
+            reports = 1 if fault in {"audit", "both"} else 2
+            return subprocess.CompletedProcess(["rocq"], 0, "Closed under the global context\n" * reports, "")
+
+        def kernel(work: Path, names: list[str], **options: object) -> list[str]:
+            seen.append("kernel")
+            ensure(names == ["A", "B"] and options["timeout"] == 600, "changed kernel roots or timeout")
+            if joined is not None:
+                joined.wait()
+                ensure(not (work / "Audit.vo").exists(), "audit output reached the kernel")
+            if fault in {"kernel", "both"}:
+                raise RuntimeError("kernel refused")
+            return []
+
+        with (patch.object(rocq_cache, "inner_worker_budget", return_value=workers),
+              patch.object(rocq_cache, "cache_disabled", return_value=bypass),
+              patch.object(rocq_cache, "materialize_units", materialize),
+              patch.object(rocq_cache, "compile_cached_unit", audit),
+              patch.object(rocq_cache, "check_kernel", kernel)):
+            axioms, _, _ = rocq_cache.verify_gallina_units(
+                units, audit_imports=("A", "B"), theorem_refs=("A.one", "B.two"), module_name="B",
+                compiler=["rocq", "c"], replay_workers=4, timeout=600,
+            )
+            ensure(not axioms and (sorted(seen) if parallel else seen) == ["audit", "kernel"],
+                   "missing verdict or changed serial check order")
+
+    replay("")
+    replay("", bypass=True)
+    replay("", workers=1)
+    for fault in ("audit", "both"):
+        with raises(ValueError) as failure:
+            replay(fault)
+        ensure("expected 2 assumption reports" in str(failure.exception), "lost the audit failure")
+    with raises(RuntimeError) as refusal:
+        replay("kernel")
+    ensure(str(refusal.exception) == "kernel refused", "lost the kernel failure")
 
 
 def cases() -> list[Case]:
@@ -180,5 +249,6 @@ def cases() -> list[Case]:
         Case("parallel support failures agree with serial dependency order", _failure_order),
         Case("missing, stale and unfinished support cannot publish a closure", _publication),
         Case("a warm support join skips workers until an external import changes", _warm_join),
+        Case("parallel assumption and kernel checks preserve isolation and serial refusals", _parallel_audit),
         Case("cold parallel and warm serial proof joins pass the kernel", _kernel_join, lane="toolchain"),
     ]
