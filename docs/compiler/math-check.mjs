@@ -42,7 +42,16 @@ function bindMathType(env, node, type, writable = false) {
 // Keep parser type nodes. A null component is unknown, never an invented value.
 // Proof search, type-level computation and full unification belong to the native checker.
 export class MathChecker {
-  constructor() {
+  constructor(declarations) {
+    // A later declaration must never replace a builtin used by an earlier body.
+    this.moduleNames = new Set();
+    for (const decl of declarations) {
+      if (decl.kind === "impl") continue;
+      for (const item of [decl, ...(decl.cases ?? [])]) {
+        if (this.moduleNames.has(item.name)) mathFailure(item, `duplicate declaration '${item.name}'`, "name");
+        this.moduleNames.add(item.name);
+      }
+    }
     this.records = new Map();
     this.unions = new Map();
     this.unionConstructors = new Map();
@@ -223,6 +232,7 @@ export class MathChecker {
   constructorType(name, type) {
     if (this.records.has(name)) return { fields: this.records.get(name).fields, result: mathType(name) };
     if (this.unionConstructors.has(name)) return this.unionConstructors.get(name);
+    if (this.moduleNames.has(name)) return null;
     if (name === "Zero" || name === "Succ") {
       return { fields: name === "Zero" ? [] : [{ type: MATH_NAT }], result: MATH_NAT };
     }
@@ -465,6 +475,8 @@ export class MathChecker {
         result = ctor.result;
         payloadIndex = ctor.payloadIndex;
         if (payloadIndex !== undefined) result.args = [...typeArgs];
+      } else if (this.moduleNames.has(name)) {
+        mathFailure(callee, `unknown or forward function '${name}'`, "name");
       } else if (name === "VNil") {
         arity(0);
         return mathType("Vec", typeArgs[0], mathIndex(0n));

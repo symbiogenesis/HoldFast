@@ -59,7 +59,7 @@ function writableLocal(env, { name, site }) {
 class MathElaborator {
   constructor(parsedModule) {
     this.module = parsedModule;
-    this.checker = new MathChecker();
+    this.checker = new MathChecker(parsedModule.declarations);
     this.records = this.checker.records;
     this.unionConstructors = this.checker.unionConstructors;
     this.callables = this.checker.callables;
@@ -417,18 +417,18 @@ class MathElaborator {
       if (this.callables.has(expr.name)) {
         const decl = this.callables.get(expr.name);
         if (decl.isProperty && decl.body) {
-          return this.evalBlock(decl.body, new Map(env)).value;
+          return this.evalBlock(decl.body, new Map()).value;
         }
         return { __kind: "callable_ref", decl };
       }
-      if (expr.name === "Zero") return 0n;
-      if (expr.name === "None") return { __kind: "ctor", name: "None", args: [] };
       if (this.unionConstructors.has(expr.name)) {
         const constructorInfo = this.unionConstructors.get(expr.name);
         if (constructorInfo.fields.length === 0) {
           return { __kind: "ctor", name: expr.name, args: [] };
         }
       }
+      if (expr.name === "Zero") return 0n;
+      if (expr.name === "None") return { __kind: "ctor", name: "None", args: [] };
       throw new HoldFastError(
         "name",
         expr.site.line,
@@ -504,7 +504,7 @@ class MathElaborator {
         lastFieldIndex = fieldIndex;
         newFields[update.field] = this.evalExpr(update.value, env);
       }
-      return { __kind: "record", typeName: baseRecord.typeName, fields: newFields };
+      return { ...baseRecord, fields: newFields };
     }
     if (expr.kind === "member") {
       const receiver = this.evalExpr(expr.object, env);
@@ -544,7 +544,7 @@ class MathElaborator {
         if (recordType) {
           const property = recordType.properties.find((candidate) => candidate.name === expr.member);
           if (property) {
-            const propertyEnv = new Map(env);
+            const propertyEnv = new Map(receiver.indices);
             propertyEnv.set("this", receiver);
             for (const [fieldName, fieldValue] of Object.entries(receiver.fields)) {
               propertyEnv.set(fieldName, fieldValue);
@@ -745,6 +745,29 @@ class MathElaborator {
       const name = expr.callee.name;
       if (env.has(name)) return this.invoke(readLocal(env, name), expr, env);
       if (this.callables.has(name)) return this.invokeFunction(this.callables.get(name), expr, env);
+      if (this.records.has(name)) {
+        const recordType = this.records.get(name);
+        if (expr.args.length !== recordType.fields.length) {
+          throw new HoldFastError(
+            "type",
+            expr.site.line,
+            expr.site.column,
+            `record '${name}' expects ${recordType.fields.length} argument(s)`
+          );
+        }
+        const fields = {};
+        for (let i = 0; i < recordType.fields.length; i += 1) {
+          fields[recordType.fields[i].name] = this.evalExpr(expr.args[i].value, env);
+        }
+        return { __kind: "record", typeName: name, fields, indices: this.valueIndices(recordType, expr, env) };
+      }
+      if (this.unionConstructors.has(name) || ["Some", "Ok", "Err"].includes(name)) {
+        return {
+          __kind: "ctor",
+          name,
+          args: expr.args.map((a) => this.evalExpr(a.value, env)),
+        };
+      }
       if (name === "Zero") {
         if (expr.args.length !== 0) {
           throw new HoldFastError("type", expr.site.line, expr.site.column, "Zero() takes 0 arguments");
@@ -820,29 +843,6 @@ class MathElaborator {
         }
         return vec.items[Number(fin.index)];
       }
-      if (this.records.has(name)) {
-        const recordType = this.records.get(name);
-        if (expr.args.length !== recordType.fields.length) {
-          throw new HoldFastError(
-            "type",
-            expr.site.line,
-            expr.site.column,
-            `record '${name}' expects ${recordType.fields.length} argument(s)`
-          );
-        }
-        const fields = {};
-        for (let i = 0; i < recordType.fields.length; i += 1) {
-          fields[recordType.fields[i].name] = this.evalExpr(expr.args[i].value, env);
-        }
-        return { __kind: "record", typeName: name, fields };
-      }
-      if (this.unionConstructors.has(name) || ["Some", "Ok", "Err"].includes(name)) {
-        return {
-          __kind: "ctor",
-          name,
-          args: expr.args.map((a) => this.evalExpr(a.value, env)),
-        };
-      }
       throw new HoldFastError("name", expr.site.line, expr.site.column, `unknown function '${name}'`);
     }
     return this.invoke(this.evalExpr(expr.callee, env), expr, env);
@@ -863,6 +863,20 @@ class MathElaborator {
     throw new HoldFastError("unsupported", expr.site.line, expr.site.column, "unsupported call target");
   }
 
+  valueIndices(decl, expr, env) {
+    const indices = new Map();
+    const params = expr.typeArgs.length === decl.generics.length
+      ? decl.generics : decl.generics.filter(g => g.valueType);
+    if (expr.typeArgs.length === params.length) {
+      params.forEach((param, i) => {
+        if (!param.valueType) return;
+        const value = this.evalTypeIndex(expr.typeArgs[i], env);
+        if (value !== null) indices.set(param.name, value);
+      });
+    }
+    return indices;
+  }
+
   invokeFunction(decl, expr, env) {
     if (expr.args.length !== decl.parameters.length) {
       throw new HoldFastError(
@@ -872,24 +886,7 @@ class MathElaborator {
         `'${decl.name}' expects ${decl.parameters.length} argument(s), got ${expr.args.length}`
       );
     }
-    const callEnv = new Map();
-    const valueGenParams = decl.generics.filter((g) => g.mode !== "type");
-    if (expr.typeArgs.length > 0) {
-      if (expr.typeArgs.length === decl.generics.length) {
-        for (let i = 0; i < decl.generics.length; i += 1) {
-          const g = decl.generics[i];
-          if (g.mode !== "type") {
-            const idxVal = this.evalTypeIndex(expr.typeArgs[i], env);
-            if (idxVal !== null) callEnv.set(g.name, idxVal);
-          }
-        }
-      } else if (expr.typeArgs.length === valueGenParams.length) {
-        for (let i = 0; i < valueGenParams.length; i += 1) {
-          const idxVal = this.evalTypeIndex(expr.typeArgs[i], env);
-          if (idxVal !== null) callEnv.set(valueGenParams[i].name, idxVal);
-        }
-      }
-    }
+    const callEnv = this.valueIndices(decl, expr, env);
     for (let i = 0; i < decl.parameters.length; i += 1) {
       const param = decl.parameters[i];
       const arg = expr.args[i];
@@ -909,7 +906,8 @@ class MathElaborator {
           throw new HoldFastError("type", arg.site.line, arg.site.column, `expected Vec argument for '${param.name}'`);
         }
         const lengthArgument = param.type.args[1];
-        if (lengthArgument.kind === "named_type" && !callEnv.has(lengthArgument.name)) {
+        if (lengthArgument.kind === "named_type" && !callEnv.has(lengthArgument.name) &&
+            decl.generics.some(g => g.name === lengthArgument.name && g.valueType?.name === "Nat")) {
           callEnv.set(lengthArgument.name, argumentValue.length);
         } else {
           const expectedLength = this.evalTypeIndex(lengthArgument, callEnv);

@@ -20,8 +20,9 @@ function pureSyntax(parse, text) {
   }
 }
 
-function previewBuiltin(error) {
-  return error instanceof HoldFastError && error.kind === "name" && MATH_BUILTINS.has(error.unresolvedName);
+function previewBuiltin(error, parsed) {
+  return error instanceof HoldFastError && error.kind === "name" && MATH_BUILTINS.has(error.unresolvedName) &&
+    !parsed.declarations.some(decl => decl.name.text === error.unresolvedName);
 }
 
 function compileBrowserModule(sourceText, sourceHash) {
@@ -33,7 +34,7 @@ function compileBrowserModule(sourceText, sourceHash) {
       try {
         compiled.pure = checkPureModule(syntax, true, sourceHash);
       } catch (error) {
-        if (!previewBuiltin(error)) {
+        if (!previewBuiltin(error, syntax.parsed)) {
           compiled.editorServices = error instanceof HoldFastError && ["name", "type"].includes(error.kind);
           throw error;
         }
@@ -70,7 +71,7 @@ function evaluateBrowserExpression(compiled, text, valueType) {
       if (expr) return evaluatePureExpression(compiled.pure, expr, valueType);
     } catch (error) {
       if (!(error instanceof HoldFastError)) throw error;
-      if (!previewBuiltin(error)) throw new HoldFastError(error.kind, 1, 1, `expression: ${error.message}`);
+      if (!previewBuiltin(error, compiled.pure.parsed)) throw new HoldFastError(error.kind, 1, 1, `expression: ${error.message}`);
     }
     // A wider console expression can still reference the checked pure module.
     compiled.elaborator ??= prepareMath(compiled.sourceText).elaborator;
