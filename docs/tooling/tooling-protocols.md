@@ -99,8 +99,10 @@ finding must match the requested source digest.
 The [scalar rules](../../tools/toolchain/scalar.py) own the common
 `Nat` and `bool` decisions. Native Python calls them directly. The Playground
 imports [generated JavaScript](../compiler/scalar.mjs) from the same functions.
-These rules decide operator types, argument labels, arithmetic results,
+These rules decide operator arity and types, argument labels, arithmetic results,
 comparison facts, lower bounds, guard sufficiency and pure Gallina terms.
+The two-operand subtraction rule cannot type a unary minus. Negation of
+a signed integer requires the native checker.
 A host supplies the resolved operands and attaches failures to source sites.
 A rule can ask for a closed operand only when the available facts do not
 suffice. That request spends the caller's evaluation budget.
@@ -137,7 +139,9 @@ HoldFast keeps the checked native parser boundary and the offline Playground.
 The [conformance suite](../../tools/tests/test_holdfast_browser_conformance.py)
 compares source hashes, values, complete pure translations and located
 refusals through the public interfaces. It also checks shared scalar values
-in wider preview syntax. Independent
+in wider preview syntax. The browser and the native mathematical elaborator
+run the same controls for binding scope, vector indices, UTF-8 literals,
+negation and incomplete source. Independent
 [expected terms and values](../../tools/tests/test_holdfast_expressions.py)
 protect against a common error in both hosts.
 
