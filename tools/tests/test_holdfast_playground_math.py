@@ -1039,6 +1039,28 @@ for (const expression of [
     throw new Error(`Expected proof-checking refusal for ${expression}: ${JSON.stringify(quantified)}`);
   }
 }
+for (const [expression, expected] of [
+  ["Some(2) is Some(x) ==> x == 2", "true"],
+  ["None is Some(x) ==> 1 / x == 2", "true"],
+  ["(Some(2) is Some(x) && Some(3) is Some(y)) ==> x == y", "false"],
+  ["true || (Some(2) is Some(x) ==> x == 2)", "true"],
+]) {
+  const result = await mod.browserApi("/api/evaluate", { source: ordinarySource, expression, valueType: "bool" });
+  if (!result.ok || result.value !== expected) {
+    throw new Error(`Browser implication lost a pattern binding in ${expression}: ${JSON.stringify(result)}`);
+  }
+}
+for (const expression of ["(Some(2) is Some(x) ==> x == 2) && x == 2", "None is Some(x) ==> missing == 2"]) {
+  const result = await mod.browserApi("/api/evaluate", { source: ordinarySource, expression, valueType: "bool" });
+  if (result.ok || result.error?.kind !== "name") {
+    throw new Error(`Browser implication accepted an out-of-scope name in ${expression}`);
+  }
+}
+const implication = "module Guarded; public bool F(Option<Nat> item) => item is Some(x) ==> x == 2;";
+const consequent = implication.lastIndexOf("x");
+if (!mod.projectGrammarSemanticTokens(implication).tokens.some(t => t.character === consequent && t.type === "variable")) {
+  throw new Error("Browser failed to highlight the variable in an implication consequent");
+}
 const guardedClaim = [
   "module GuardedClaim;",
   "public lemma SomeValue()",

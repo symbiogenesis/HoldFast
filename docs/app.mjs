@@ -5401,8 +5401,10 @@ export function projectGrammarSemanticTokens(sourceText) {
       return;
     }
     if (expr.kind === "binary") {
-      if (expr.op === "&&") {
-        walkCondition(expr, typeParams, valueParams, new Map(locals));
+      if (expr.op === "&&" || expr.op === "==>") {
+        const rightLocals = new Map(locals);
+        walkCondition(expr.left, typeParams, valueParams, rightLocals);
+        walkExpr(expr.right, typeParams, valueParams, rightLocals);
         return;
       }
       walkExpr(expr.left, typeParams, valueParams, locals);
@@ -6535,7 +6537,8 @@ class MathElaborator {
     }
     if (expr.kind === "binary") {
       const left = this.scalarType(expr.left, env);
-      const right = this.scalarType(expr.right, expr.op === "&&" ? guardScope(expr.left, env) : env);
+      const scoped = expr.op === "&&" || expr.op === "==>";
+      const right = this.scalarType(expr.right, scoped ? guardScope(expr.left, env) : env);
       if (expr.op === "==" || expr.op === "!=") {
         if (left && right && left !== right) {
           throw new HoldFastError("type", expr.site.line, expr.site.column, `operator '${expr.op}' requires operands of matching types`);
@@ -6791,12 +6794,21 @@ class MathElaborator {
     }
     if (expr.kind === "binary") {
       const op = expr.op;
-      if (op === "||" || op === "==>") {
+      if (op === "==>") {
+        const consequent = new Map(env);
+        const typeError = "operator '==>' requires bool";
+        if (!this.evalCondition(expr.left, consequent, typeError)) {
+          this.checkSkippedBoolean(expr.right, guardScope(expr.left, env), op);
+          return true;
+        }
+        return this.evalCondition(expr.right, consequent, typeError);
+      }
+      if (op === "||") {
         const left = this.evalExpr(expr.left, env);
         if (typeof left !== "boolean") {
           throw new HoldFastError("type", expr.site.line, expr.site.column, `operator '${op}' requires bool`);
         }
-        if ((op === "||" && left) || (op === "==>" && !left)) {
+        if (left) {
           this.checkSkippedBoolean(expr.right, env, op);
           return true;
         }
