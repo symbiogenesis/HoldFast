@@ -448,6 +448,8 @@ def _playground_formatting_example_assets() -> None:
            "duplicate tools/toolchain/playground asset directory must remain retired")
     html = (docs_dir / "index.html").read_text(encoding="utf-8")
     script = (docs_dir / "app.mjs").read_text(encoding="utf-8")
+    highlight = (docs_dir / "compiler/highlight.mjs").read_text(encoding="utf-8")
+    tokens = (docs_dir / "compiler/tokens.mjs").read_text(encoding="utf-8")
     styles = (docs_dir / "common.css").read_text(encoding="utf-8")
     ensure('href="./style.css"' in html and 'src="./app.mjs"' in html,
            "playground index.html must use relative ./style.css and ./app.mjs asset paths for GitHub Pages")
@@ -463,16 +465,16 @@ def _playground_formatting_example_assets() -> None:
            "playground selector omitted the records, properties, updates and guards example")
     ensure("ergonomics: {" in script and "counter with {" in script and "previous is Succ(" in script,
            "playground app.mjs omitted the records, properties, updates and guards example source")
-    ensure("export function buildHoldFastMonarchLanguage()" in script
-           and "export const HOLDFAST_LEXICAL_PATTERNS = Object.freeze({" in script
+    ensure("export function buildHoldFastMonarchLanguage()" in highlight
+           and "export const HOLDFAST_LEXICAL_PATTERNS = Object.freeze({" in highlight
            and "export function createTicketTracker(" in script
-           and "export function projectGrammarSemanticTokens(" in script
-           and "export function highlightHoldFastCodeHtml(" in script
-           and "[^<>=\\r\\n;{}&|-]+" not in script
+           and "export function projectGrammarSemanticTokens(" in tokens
+           and "export function highlightHoldFastCodeHtml(" in highlight
+           and "[^<>=\\r\\n;{}&|-]+" not in highlight
            and 'monaco.languages.setMonarchTokensProvider("holdfast", buildHoldFastMonarchLanguage())' in script
-           and "genericArgs:" in script
-           and '"typeParameter"' in script
-           and '"delimiter.angle"' in script
+           and "genericArgs:" in highlight
+           and '"typeParameter"' in highlight
+           and '"delimiter.angle"' in highlight
            and ".compact-code .tok-typeParameter" in styles
            and ".compact-code .tok-angle" in styles,
            "playground script or shared styles omitted grammar-coupled Monarch, semantic token, or static card highlighting")

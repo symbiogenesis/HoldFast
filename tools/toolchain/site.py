@@ -140,7 +140,8 @@ def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False
     files["sitemap.xml"] = SiteFile(ElementTree.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
                                    _CONTENT_TYPES[".xml"])
     if minify:
-        styles_and_script = {name: files[name].body for name in ("style.css", "topic.css", "app.mjs")}
+        styles_and_script = {name: files[name].body for name in paths.asset_paths.values()
+                             if name in {"style.css", "topic.css"} or name.endswith(".mjs")}
         for name, body in site_monaco.minify_assets(root, styles_and_script).items():
             files[name] = SiteFile(body, files[name].content_type)
         for name, asset in files.items():
