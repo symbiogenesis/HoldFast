@@ -3,6 +3,7 @@
 
 from runpy import run_path
 from types import SimpleNamespace
+from unittest.mock import ANY, Mock
 
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import parser, surface_host
@@ -13,6 +14,9 @@ def _round_trip() -> None:
 import Host;
 
 private Int Adjust(Int value) => if (value < 0) value / 2 else value ^ 3;
+
+public bool BothMissing(Maybe<Host.Output> first) => first == None == Host.read();
+public bool ReadMissing(Maybe<Host.Output> expected) => expected == Host.read() == None;
 
 public (Int, Text) Collect(List<Int> values, Maybe<Host.Output> dest)
 {
@@ -57,8 +61,15 @@ public Unit Fill(Buffer output, Bytes data)
     with temporary_directory() as tmp:
         path = tmp / "bindings.py"
         path.write_bytes(generated.encode())
-        host = SimpleNamespace(format=lambda label: f"got {label}")
+        host = SimpleNamespace(format=lambda label: f"got {label}", read=Mock(return_value=ANY))
         namespace = run_path(str(path), init_globals={"Host": host})
+    ensure(namespace["BothMissing"](ANY) is False, "overloaded equality matched None on the right")
+    host.read.assert_not_called()
+    ensure(namespace["BothMissing"](None) is False, "overloaded equality matched None on the left")
+    host.read.reset_mock()
+    host.read.return_value = None
+    ensure(namespace["ReadMissing"](ANY) is True, "ordinary equality was replaced by identity")
+    host.read.assert_called_once_with()
     result = SimpleNamespace(count=0)
     expected = 'got a\n\\"'
     ensure(namespace["Collect"]([-5, 0, 4, 256, 7], result) == (6, expected), "loop or signed division")

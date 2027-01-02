@@ -5,6 +5,7 @@ from the development parser. The host checks types and supplies imported namespa
 
 import keyword
 from collections.abc import Mapping
+from itertools import pairwise
 from typing import cast
 
 from toolchain.elaborate_types import _parse_numeric_magnitude
@@ -25,6 +26,12 @@ _BINARY.update({"/": "//", "&&": "and", "||": "or"})
 _UNARY = {"!": "not ", "-": "-", "~": "~"}
 _ASSIGN = {name: name for name in ("=", "+=", "-=", "*=", "%=", "&=", "|=", "^=")}
 _ASSIGN["/="] = "//="
+
+
+def _binary_operator(left: str, op: str, right: str) -> str:
+    if "None" in (left, right) and op in {"==", "!="}:
+        return "is" if op == "==" else "is not"
+    return _BINARY[op]
 
 
 def _node(value: object) -> Node:
@@ -165,17 +172,16 @@ class _Function:
             case "binary":
                 left = self.expr(node["left"])
                 right = self.expr(node["right"])
-                op = _BINARY[_text(_node(node["operator"])["text"])]
-                if "None" in (left, right) and op in {"==", "!="}:
-                    op = "is" if op == "==" else "is not"
+                op = _binary_operator(left, _text(_node(node["operator"])["text"]), right)
                 return f"({left} {op} {right})"
             case "comparison_chain":
                 args = [self.expr(arg) for arg in _children(node, "operands")]
                 operators = [_text(op["text"]) for op in _children(node, "operators")]
                 if any(op not in _COMPARE for op in operators):
                     raise _unsupported(node)
-                pairs = zip(operators, args[1:], strict=True)
-                return "(" + args[0] + "".join(f" {op} {arg}" for op, arg in pairs) + ")"
+                pairs = zip(pairwise(args), operators, strict=True)
+                tail = "".join(f" {_binary_operator(left, op, right)} {right}" for (left, right), op in pairs)
+                return f"({args[0]}{tail})"
             case "member":
                 owner = self.expr(node["value"])
                 if owner.isdecimal():
