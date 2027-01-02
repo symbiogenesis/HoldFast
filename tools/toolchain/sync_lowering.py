@@ -4032,9 +4032,11 @@ class _FunctionLowerer:
     ) -> bool:
         scrut_n = _unwrap_arg(node["value"])
         scrut_t = self._expr_type(scrut_n)
-        scrut_c = self._lower_expr(scrut_n, out, pending_ops=pending_ops)
+        prefix: list[str] = []
+        scrut_c = self._lower_expr(scrut_n, prefix, pending_ops=pending_ops)
         if scrut_n.get("kind") != "name":
-            scrut_c = self._hoist_eval(scrut_c, scrut_t, out)
+            scrut_c = self._hoist_eval(scrut_c, scrut_t, prefix)
+        self._emit_control_prefix(out, prefix, indent)
         cases = cast("list[dict[str, object]]", node["cases"])
         all_terminated = bool(cases)
         outer_indents: list[str] = []
@@ -4647,7 +4649,7 @@ class _FunctionLowerer:
         return False
 
     def _emit_control_prefix(self, out: list[str], prefix: list[str], indent: str) -> None:
-        """Place guard and range temporaries before recording nested statement lines."""
+        """Place control expression temporaries before recording nested statement lines."""
         if prefix:
             self._rebase_two_phase_buf(prefix, out, len(out))
             out.extend(f"{indent}{line}" for line in prefix)

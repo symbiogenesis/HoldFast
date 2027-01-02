@@ -3052,8 +3052,9 @@ def _dispatch_parsed(
         return 1
     if args.command == "migration" and output["status"] != "agreed":
         return 1
-    if args.command in {"inspect-lowering", "inspect-math"} and args.snapshot is not None and output["status"] == "refused":
-        return 1
+    if args.command in {"inspect-lowering", "inspect-math"} and output.get("status") == "refused":
+        if args.snapshot is not None or (args.command == "inspect-lowering" and args.output is not None):
+            return 1
     if isinstance(output, dict) and output.get("accepted") is False:
         return 1
     return 0
