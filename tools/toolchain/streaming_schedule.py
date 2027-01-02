@@ -19,8 +19,9 @@ from toolchain.hashing import sha256_bytes
 # Freeze all four helper bodies and their contracts for this development workload.
 SOURCE = "examples/streaming_checksum.hf"
 _SUBJECT = "f633a208566cc1cd93bf63fcfc9daf7a03e68d8886976fab73a4debaaa7c1483"
-_FLAGS = ("-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror")
-_PEER_FLAGS = ("-std=c++17", "-Wall", "-Wextra", "-Werror")
+_COMMON_FLAGS = ("-pthread", "-Wall", "-Wextra", "-Werror")
+_FLAGS = ("-std=c11", *_COMMON_FLAGS)
+_PEER_FLAGS = ("-std=c++17", *_COMMON_FLAGS)
 _SIZE_FLAGS = ("-O2", "-DSIZE_PROBE", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections")
 _ROUTES = {1: "forced scalar", 2: "automatic threaded", 3: "C++ striped",
            4: "packed scalar", 5: "packed threaded"}
@@ -151,44 +152,49 @@ def _oracle(widths: tuple[int, ...], seed: int) -> bytes:
     return bytes([*prefixes, seed])
 
 
-def _compare(plans: list[Schedule], observed: bytes, measure: bool) -> dict[str, object]:
+def _compare(plans: list[Schedule], observed: bytes, *, peer: bool,
+             timed_answers: list[bytes] | None = None) -> dict[str, object]:
     cursor = 0
     counts = [0] * (1 + max(_ROUTES))
     checked = 0
     for i, p in enumerate(plans):
         mask = (1 << len(p.workers)) - 1
-        for seed in range(1 if measure else 256):
-            answer = _oracle(p.widths, seed)
+        routes = (
+            (1, 0, 0), (1, 0, 0), (0, 0, 0), (2, mask, mask), (1, 0, 0), (2, mask, mask),
+            (0, mask >> 1, 0), (0, mask, mask >> 1),
+            (4, 0, 0), (5, mask, mask), (0, 0, 0),
+        )
+        if peer:
+            routes += ((3, 0, 0),)
+        for seed in range(256 if timed_answers is None else 1):
+            answer = _oracle(p.widths, seed) if timed_answers is None else timed_answers[i]
             # Each row has route, reduction and scan masks, prefixes and final state.
-            for route, up, down in (
-                (1, 0, 0), (1, 0, 0), (0, 0, 0), (2, mask, mask), (1, 0, 0), (2, mask, mask),
-                (0, mask >> 1, 0), (0, mask, mask >> 1),
-                (4, 0, 0), (5, mask, mask), (0, 0, 0),
-            ):
+            for route, up, down in routes:
                 expected = bytes((route, up, down)) + (answer if route else b"\xa5" * len(answer))
                 if observed[cursor:cursor + len(expected)] != expected:
-                    raise ValueError(f"scan disagreement in plan {i}, seed {seed}, observation {sum(counts)}")
+                    label = _ROUTES.get(route, "refusal")
+                    raise ValueError(f"scan disagreement in plan {i}, seed {seed}, {label}, observation {sum(counts)}")
                 counts[route] += 1
                 checked += len(p.widths) if route else 0
                 cursor += len(expected)
     if cursor != len(observed):
         raise ValueError("unconsumed scan observations")
     return {"refused": counts[0], "scalar": counts[1], "threaded": counts[2],
-            "packed_scalar": counts[4], "packed_threaded": counts[5],
+            "peer": counts[3], "packed_scalar": counts[4], "packed_threaded": counts[5],
             "prefixes": checked, "sha256": sha256_bytes(observed)}
 
 
 def _samples(plans: list[Schedule], records: list[str]) -> list[dict[str, object]]:
     times: dict[tuple[int, int, int], int] = {}
-    for line in records:
-        i, step, route, ns = map(int, line.split())
-        key = (i, step, route)
-        if key in times or ns <= 0:
-            raise ValueError("invalid timing sample")
-        times[key] = ns
-    if set(times) != {(i, step, route) for i in range(len(plans))
-                      for step in (0, 2, 3, 4, 5, 6) for route in _ROUTES}:
+    order = [(i, step, 1 + (step + slot) % len(_ROUTES)) for i in range(len(plans))
+             for step in (0, 2, 3, 4, 5, 6) for slot in range(len(_ROUTES))]
+    if len(records) != len(order):
         raise ValueError("incomplete or unexpected route timings")
+    for line, expected in zip(records, order, strict=True):
+        i, step, route, ns = map(int, line.split())
+        if (i, step, route) != expected or ns <= 0:
+            raise ValueError(f"invalid timing sample, expected plan, round and route {expected}")
+        times[expected] = ns
     rows: list[dict[str, object]] = []
     for i, p in enumerate(plans):
         for route, label in _ROUTES.items():
@@ -196,14 +202,15 @@ def _samples(plans: list[Schedule], records: list[str]) -> list[dict[str, object
             median = statistics.median(warm)
             size = sum(p.widths)
             rows.append({"input_bytes": size, "lanes": len(p.workers),
-                         "route": label,
+                         "route": label, "workers": len(p.workers) if route in (2, 5) else 1,
                          "initial_ns": times[i, 0, route], "warm_ns": warm, "median_ns": median,
                          "p95_ns": max(warm), "max_ns": max(warm),
-                         "median_bytes_per_second": int(size * 10**9 / median)})
+                         "median_bytes_per_second": size * 10**9 // median})
     return rows
 
 
-def _build(directory: Path, helpers: str, program: bytes, opt: str, cc: str, cxx: str, peer: bytes) -> bytes:
+def _build(directory: Path, helpers: str, program: bytes, opt: str, cc: str, cxx: str, peer: bytes,
+           defines: tuple[str, ...]) -> bytes:
     directory.mkdir()
     (directory / "lowered.h").write_bytes(helpers.encode("utf-8"))
     (directory / "scan.c").write_bytes(program)
@@ -211,16 +218,15 @@ def _build(directory: Path, helpers: str, program: bytes, opt: str, cc: str, cxx
     if peer:
         (directory / "peer.cpp").write_bytes(peer)
         host_link.output(directory, cxx, *_PEER_FLAGS, opt, "-c", "peer.cpp", "-o", "peer.o")
-        extra = ("-DCOMPARE_PEER", "peer.o")
-    host_link.output(directory, cc, *_FLAGS, opt, "scan.c", *extra, "-o", "scan")
+        extra = ("peer.o",)
+    host_link.output(directory, cc, *_FLAGS, opt, *defines, "scan.c", *extra, "-o", "scan")
     return (directory / "scan").read_bytes()
 
 
-def _footprint(directory: Path, cc: str, plans: list[Schedule]) -> dict[str, object]:
+def _footprint(directory: Path, cc: str, plans: list[Schedule], answers: list[bytes]) -> dict[str, object]:
     """Compare like-for-like probe images, excluding timing code and the C++ peer."""
     sizes: dict[str, object] = {}
     code_sizes: list[int] = []
-    answers = [_oracle(p.widths, 0) for p in plans]
     for label, flags in (("baseline", ("-DSCALAR_ONLY",)), ("combined", ())):
         command = (cc, *_FLAGS, *_SIZE_FLAGS, *flags, "scan.c", "-o", "probe")
         host_link.output(directory, *command)
@@ -250,10 +256,25 @@ def _footprint(directory: Path, cc: str, plans: list[Schedule]) -> dict[str, obj
     return {"flags": _SIZE_FLAGS, "images": sizes, "growth_bytes": code_sizes[1] - code_sizes[0]}
 
 
+def _target(root: Path, cc: str, cxx: str | None) -> str:
+    target = host_link.output(root, cc, "-dumpmachine").strip()
+    if cxx is not None:
+        peer_target = host_link.output(root, cxx, "-dumpmachine").strip()
+        if not target or peer_target != target:
+            raise ValueError(f"scan compiler targets differ: {cc} {target}, {cxx} {peer_target}")
+    return target
+
+
 def replay(root: Path, lowered: sync_lowering.LoweredModule, plans: list[Schedule],
-           *, measure: bool, cc: str = "cc", cxx: str = "c++") -> dict[str, object]:
-    driver = (root / "tools" / "toolchain" / "streaming_schedule.c").read_text(encoding="utf-8")
-    peer = (root / "tools" / "toolchain" / "streaming_peer.cpp").read_bytes() if measure else b""
+           *, driver: str, peer: bytes, measure: bool, cc: str, cxx: str) -> dict[str, object]:
+    target = _target(root, cc, cxx if peer else None)
+    defines = ("-DCOMPARE_PEER",) if peer else ()
+    answers = None
+    if measure:
+        if not peer:
+            raise ValueError("scan timing requires the C++ comparison")
+        defines += ("-DMEASURE",)
+        answers = [_oracle(p.widths, 0) for p in plans]
     tables = _tables(plans)
     program = ('#define _POSIX_C_SOURCE 200809L\n#include "lowered.h"\n'
                + driver.replace("/* INSERT TABLES */", tables)).encode("utf-8")
@@ -261,14 +282,16 @@ def replay(root: Path, lowered: sync_lowering.LoweredModule, plans: list[Schedul
     with tempfile.TemporaryDirectory(prefix="holdfast-scan-") as tmp:
         for opt in (("-O2",) if measure else ("-O0", "-O2")):
             directory = Path(tmp) / opt
-            image = _build(directory, lowered.c_source, program, opt, cc, cxx, peer)
-            if image != _build(Path(tmp) / f"rebuilt{opt}", lowered.c_source, program, opt, cc, cxx, peer):
+            inputs = lowered.c_source, program, opt, cc, cxx, peer, defines
+            image = _build(directory, *inputs)
+            if image != _build(Path(tmp) / f"rebuilt{opt}", *inputs):
                 raise ValueError("scan image did not reproduce")
             command = [str(directory / "scan")]
-            run = subprocess.run(command, cwd=directory, capture_output=True, timeout=90, check=False)
+            run = subprocess.run(command, cwd=directory, input=b"".join(answers or ()),
+                                 capture_output=True, timeout=90, check=False)
             if run.returncode:
                 raise RuntimeError(f"{opt} scan replay exited {run.returncode}: {run.stderr!r}")
-            result = _compare(plans, run.stdout, measure)
+            result = _compare(plans, run.stdout, peer=bool(peer), timed_answers=answers)
             storage, *records = run.stderr.decode("ascii").splitlines()
             scratch, data, output = map(int, storage.split())
             code = ELFFile(BytesIO(image)).get_section_by_name(".text")
@@ -277,14 +300,14 @@ def replay(root: Path, lowered: sync_lowering.LoweredModule, plans: list[Schedul
             reports[opt] = {
                 "image_sha256": sha256_bytes(image), "elf_bytes": len(image), "text_bytes": code.data_size, "rebuilt": True,
                 "workspace_bytes": scratch, "input_bytes": data, "output_bytes": output,
-                "footprint": _footprint(directory, cc, plans) if measure else None,
+                "footprint": _footprint(directory, cc, plans, answers) if answers is not None else None,
                 "observations": result, "samples": _samples(plans, records) if measure else [],
             }
     return {"program_sha256": sha256_bytes(program), "tables_sha256": sha256_bytes(tables.encode("ascii")),
             "cc": host_link.output(root, cc, "--version").splitlines()[0],
-            "target": host_link.output(root, cc, "-dumpmachine").strip(),
-            "peer": {"sha256": sha256_bytes(peer), "flags": _PEER_FLAGS,
-                     "compiler": host_link.output(root, cxx, "--version").splitlines()[0]} if measure else None,
+            "target": target, "defines": defines, "clock": "CLOCK_MONOTONIC" if measure else None,
+            "peer": {"sha256": sha256_bytes(peer), "flags": _PEER_FLAGS, "target": target,
+                     "compiler": host_link.output(root, cxx, "--version").splitlines()[0]} if peer else None,
             "builds": reports}
 
 
@@ -302,14 +325,18 @@ def qualify(root: Path, *, measure: bool = False) -> dict[str, object]:
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
     cases = corpus(False)
     timings = corpus(True) if measure else []
+    driver = (root / "tools/toolchain/streaming_schedule.c").read_text(encoding="utf-8")
+    peer = (root / "tools/toolchain/streaming_peer.cpp").read_bytes() if measure else b""
     evidence = proof(root, cases + timings, checked.gallina)
     return {
         "accepted": True, "scope": "development host", "source": SOURCE, "source_sha256": _SUBJECT,
         "lowered_c_sha256": lowered.receipt["lowered_c_sha256"], "proof": evidence,
         "host": platform.platform(), "flags": _FLAGS,
         "plans": [{"widths": p.widths, "workers": p.workers} for p in cases + timings],
-        "replay": replay(root, lowered, cases, measure=False, cc="gcc" if measure else "cc"),
-        "clang_replay": replay(root, lowered, cases, measure=False, cc="clang") if measure else None,
-        "timings": [replay(root, lowered, timings, measure=True, cc=cc, cxx=cxx)
+        "replay": replay(root, lowered, cases, driver=driver, peer=peer, measure=False,
+                         cc="gcc" if measure else "cc", cxx="g++"),
+        "clang_replay": replay(root, lowered, cases, driver=driver, peer=peer, measure=False,
+                               cc="clang", cxx="clang++") if measure else None,
+        "timings": [replay(root, lowered, timings, driver=driver, peer=peer, measure=True, cc=cc, cxx=cxx)
                     for cc, cxx in (("gcc", "g++"), ("clang", "clang++"))] if timings else None,
     }

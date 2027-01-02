@@ -751,15 +751,37 @@ Compiling the driver and observing its outputs tests this correspondence.
 The proof covers the schedule model, leaving compiler and machine
 correspondence to the [portable trial](../../PLAN.md#q25if).
 
-Add `--measure` on a Linux host with GCC, G++, Clang and Clang++.
-Both C compilers first replay every seed, tail length and refusal
-at `-O0` and `-O2`. Each pair then builds a separate executable with the same
-[C++ comparison](../../tools/toolchain/streaming_peer.cpp). For 32 equal
-chunks and a 19-byte tail the timer covers dispatch, worker creation,
-computation, joins and publication. The buffers and schedule already
-exist in host memory. The report gives the first timed observation and
-five samples after a warm-up, rotating the five routes. It records the
-linked text size and static buffers separately. The [size comparison](../../tools/toolchain/streaming_schedule.py#_footprint)
+To compare implementations, run the following on Linux or in WSL with
+GCC, G++, Clang and Clang++.
+
+```console
+python3 tools/run.py holdfast-parser check-streaming-scan --measure
+```
+
+Each C and C++ compiler pair must report the same target. At `-O0` and
+`-O2` the driver runs the [C++ loop](../../tools/toolchain/streaming_peer.cpp)
+and generated scans on the same eight schedules with all 256 initial
+states. The [independent calculation](../../tools/toolchain/streaming_schedule.py#_oracle)
+checks every prefix and final state, including empty chunks and all
+16 tail lengths. The threaded routes also exercise refusal and fallback.
+
+Each pair then builds an `-O2` timing executable. The runs start from
+zero and use 32 equal chunks followed by a 19-byte tail. The driver
+loads the expected prefixes before timing and checks them and both
+completion masks after every run. The monotonic clock covers dispatch,
+computation, publication and any worker creation and joins. The buffers
+and schedule already exist in host memory.
+
+The report retains the first observation and five samples after a
+discarded warm-up. The five routes rotate through every position in
+the five measured rounds. In each row `lanes` gives the schedule width
+and `workers` counts participants including the calling thread. Compare
+the packed scalar and C++ rows for single-threaded column reduction.
+The threaded rows measure the effect of splitting the work across two
+or four participants on this host.
+
+The report records linked text size and static buffers separately.
+The [size comparison](../../tools/toolchain/streaming_schedule.py#_footprint)
 builds two more images without the timer or C++ loop. One accepts only
 the scalar selector. The other also accepts packed and threaded scans.
 The report measures growth across allocated executable sections with

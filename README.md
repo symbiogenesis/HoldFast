@@ -202,7 +202,7 @@ the placement and access rules. The device still has to obey that schedule.
 | [Language server](docs/tooling/lsp-prototype.md) | Reports errors in your editor. It can also show proof goals, explain [failed checks](docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) or [search a locked package](docs/tooling/lsp-prototype.md#navigating-the-locked-sources) by name, signature and contract. |
 | [Menhir parser](docs/tooling/parser.md) | Reads more of the language than the pure compiler can check. |
 | [Mathematical elaborator](docs/tooling/elaboration-prototype.md) | Translates supported definitions and proofs into Gallina for Rocq to check. |
-| [Model checker](docs/tooling/model-checking.md#finding-states-and-deadlocks) | Finds a shortest path to a requested state, a rule violation or an unexpected deadlock. |
+| [Model checker](docs/tooling/model-checking.md#finding-states-and-deadlocks) | Finds a shortest path to a requested state, rule violation or deadlock in a finite model. An [observer](docs/tooling/model-checking.md#checking-every-edge) can run the implementation and compare its replies and state with the model. |
 | [Offline library search](docs/tooling/authoring-tools.md#search-by-signature-and-contract) | Finds operations and proofs by type, argument mode, effect and contract in the installed reference. |
 | [Lowering comparison](docs/tooling/semantic-inspection.md#compare-retained-lowerings) | Locates changes to generated C, calls, representations and erased proofs across two source revisions. |
 

@@ -559,6 +559,21 @@ Log every agent attempt and the integrator's review.
   unmet obligation in that source. A `stale` or `unfinished` result settles
   nothing. Keep `timed-out` even if an older success is cached.
 
+For a performance comparison, publish the commands for both sides and
+the inputs needed to rerun them. Run both on the same machine and check
+their outputs and observable effects against the same independent
+expectations. Keep failures and slower cases visible alongside raw samples,
+memory use and code size. A wrong result invalidates that comparison.
+
+Name the work inside the timer. Match API behavior, allocation policy,
+enabled instructions, worker counts and cache state, or identify the
+difference being measured. The [checksum trial](../language/first-release.md#checking-a-generated-schedule)
+distinguishes single-threaded implementations from parallel runs.
+The [tracing benchmark](../tooling/pure-prototype.md#bounded-compiler-traces)
+times translation, which is only part of an edit and build cycle.
+Attribute results to the measured implementations. A claim about a
+language feature needs a control that isolates that feature.
+
 Record acceptance and authoring effort separately from timings. Compare
 C#/Dafny and Rust/Verus only for matching bounded algorithms and behavior.
 Log unsupported features, manual restoration and the endpoint reached.

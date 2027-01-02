@@ -177,6 +177,9 @@ Blood describes [check elimination](https://blood-lang.org/) and
 In HoldFast, inspect [what the compiler proved and emitted](../tooling/tooling-protocols.md#verification-at-a-source-site)
 and [why an edit selects a proof or test](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests).
 Performance and proof claims for HoldFast need independent evidence.
+The [checksum trial](first-release.md#checking-a-generated-schedule)
+illustrates how to [match the work](../assurance/workflow-contract.md#measurement-record-and-sampling)
+by reporting the algorithm and worker count for each run.
 
 The [v0.0.19 release](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
 documents a call whose second argument mutates a value read by its first.

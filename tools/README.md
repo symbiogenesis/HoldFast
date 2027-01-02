@@ -144,6 +144,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python3 tools/run.py test --only holdfast_offline_reference --require-toolchain` | guest | Check [export coverage, example verdicts and the lookup exercise](../docs/tooling/authoring-tools.md#offline-library-reference) |
 | `python3 tools/run.py test --only holdfast_settings_lookup --require-toolchain` | guest | Check the [settings caller](../docs/tooling/elaboration-prototype.md#settings-table), native lookup bounds and private sort change |
 | `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
+| `python tools/run.py holdfast-parser check-streaming-scan [--measure]` | guest | Check [ordered checksum scans](../docs/language/first-release.md#checking-a-generated-schedule) and optionally compare five routes with GCC and Clang, including a single-threaded C++ loop |
 | `python3 tools/run.py test --only holdfast_paired_sort --require-toolchain` | guest | Replay [paired sort laws and native controls](../docs/language/first-release.md#bounded-paired-sort) |
 | `python tools/run.py holdfast-parser check-find-byte` | guest | [Search read-only spans](../docs/language/systems-profile.md#aarch64-search-replay) on AArch64 Linux, compare scalar and vector routes, audit the linked leaf and check device grants |
 | `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE] [--maintenance FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) with pinned Linux ARM64 Node.js and its distribution headers. Measure 30 paired HTTP runs or run the [maintenance comparison](../docs/language/application-profile.md#application-maintenance-comparison). |
@@ -394,9 +395,10 @@ including the reset state. A mismatch identifies the first divergent step.
 See the [copy example](../docs/tooling/model-checking.md#checking-every-event)
 for the C11 observer and the recording format.
 
-The arena example models two generations of device grants. The
-[arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial)
-covers device binding, alignment and resource accounting.
+The arena example models two generations of device grants. Run
+`python3 tools/run.py test --only holdfast_model_check_arena --require-toolchain`
+in Linux or WSL to compare every reachable edge with the
+[C11 arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial).
 See the [extension contract](../docs/tooling/model-checking.md#extension-contract)
 for requirements on future model checks.
 
