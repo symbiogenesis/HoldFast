@@ -139,7 +139,7 @@ _HEAVY_RE = re.compile(
 )
 _CASE_RE = re.compile(r"\bCase\(")
 _SHARED_FINAL_CHECK_RE = re.compile(r"\bfinal_check\s*=")
-_EDITOR_RE = re.compile(r"\b(?:lsp|lsp_wire|bsp|DiagnosticSession|PlaygroundServer)\b|holdfast_(?:lsp|bsp)")
+_EDITOR_RE = re.compile(r"\b(?:lsp|lsp_wire|bsp|DiagnosticSession|PlaygroundServer|playground_runtime)\b|holdfast_(?:lsp|bsp)")
 _LONG_REPLAY_RE = re.compile(r"\b(?:qualify_release_closure|service\.verify_projection)\(")
 
 

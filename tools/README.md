@@ -313,8 +313,9 @@ kernel cases. The flag makes a missing native toolchain an error.
 By default, the [test runner](toolchain/cli/test.py#_worker_budget) uses the
 available CPUs, up to eight workers on Windows or twelve on Linux. If it
 cannot determine the count, it uses one worker. On Windows, unfiltered
-runs give timed editor tests a separate first pool of at most two workers
-when listing Git worktrees takes at least 100 ms. Other modules retain the
+runs give timed editor and [Playground runtime](tests/playground_runtime.py)
+tests a separate first pool of at most two workers when listing Git worktrees
+takes at least 100 ms. Other modules retain the
 ordinary limit. Use `--jobs N` to override both. Unfiltered runs report module, worker and cache
 counts before launching workers.
 

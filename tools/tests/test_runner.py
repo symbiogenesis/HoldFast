@@ -377,7 +377,8 @@ def _worker_limits() -> None:
 
 def _editor_pool_isolation() -> None:
     editor = {"test_holdfast_lsp_delta": "# short", "test_authoring": "from tests.lsp_wire import frame",
-              "test_session": "session = DiagnosticSession()"}
+              "test_session": "session = DiagnosticSession()",
+              "test_preview": "from tests.playground_runtime import run_playground_script"}
     rest = {f"test_{idx}": "# short" for idx in range(9)}
     modules = editor | rest
     observed: list[tuple[str, str]] = []
