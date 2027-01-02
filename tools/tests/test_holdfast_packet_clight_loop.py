@@ -102,7 +102,7 @@ def _concurrent_contexts() -> None:
                 raise ValueError(modules[0])
             return modules
 
-        with (patch.object(packet_clight_representation.os, "process_cpu_count", return_value=12),
+        with (patch.object(packet_clight_representation, "inner_worker_budget", return_value=9),
               patch.object(packet_clight.rocq_cache, "cache_disabled", return_value=False),
               patch.object(packet_clight, "_context", side_effect=check)):
             waiting = Barrier(3)

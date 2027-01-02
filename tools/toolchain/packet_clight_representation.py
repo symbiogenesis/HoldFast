@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Supplement the [packet replay](packet_clight.py) with internal node and CompCert memory checks."""
 
-import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -24,7 +23,7 @@ from toolchain import (
     rocq_cache,
     solver_ledger,
 )
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
 from toolchain.jsonutil import json_digest
 
 type Record = dict[str, object]
@@ -363,7 +362,7 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
     if whole is None:
         # The finished proof tree is read-only. Keep each root's recursive check
         # and assumption boundary separate, including shared dependencies.
-        workers = min(len(reports), 3, max(1, (os.process_cpu_count() or 1) // 3))
+        workers = min(len(reports), max(1, inner_worker_budget(9) // 3))
         if workers < 2 or rocq_cache.cache_disabled():
             for module, report in reports.items():
                 report["context_axioms"] = packet_clight._context(work, [module])
