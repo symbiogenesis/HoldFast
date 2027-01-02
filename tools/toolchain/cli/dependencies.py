@@ -39,7 +39,9 @@ _MANIFEST = re.compile(
     r"(?:pyproject|Cargo|holdfast-package|holdfast-workspace|Pipfile)\.toml|Pipfile|package(?:-lock)?\.json|"
     r"pnpm-lock\.yaml|go\.(?:mod|sum)|Gemfile|Dockerfile(?:\.[^/]+)?|pom\.xml|"
     r"build\.gradle(?:\.kts)?|CMakeLists\.txt|vcpkg\.json|conanfile\.(?:txt|py)|\.gitmodules)\Z")
-_OWNED_MANIFESTS = frozenset({"tools/pyproject.toml", "tools/uv.lock", packages.WORKSPACE_MANIFEST})
+_OWNED_MANIFESTS = frozenset({
+    "tools/pyproject.toml", "tools/uv.lock", packages.WORKSPACE_MANIFEST, f"stdlib/{packages.WORKSPACE_MANIFEST}",
+})
 _PACKET_CARGO = "tools/rust/packet"
 _PACKET_FILES = frozenset(f"{_PACKET_CARGO}/{name}" for name in (
     "Cargo.toml", "Cargo.lock", "client/Cargo.toml", "validator/Cargo.toml"))
