@@ -6,7 +6,14 @@ from __future__ import annotations
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, parser, rocq_cache, solver_ledger, streaming_schedule, sync_lowering
+from toolchain import (
+    elaborate,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    streaming_schedule,
+    sync_lowering,
+)
 
 INDEPENDENT_CASES = True
 
