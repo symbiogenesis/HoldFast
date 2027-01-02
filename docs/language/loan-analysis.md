@@ -487,7 +487,7 @@ on early exit, exhaustion and empty input.
 
 ### Indexed collection iteration
 
-The [sequence search](../../examples/math-packages/sequences/v1/Search.hf)
+The [sequence search](../../stdlib/sequences/v1/Search.hf)
 can return the [current position](first-release.md#sequence-models-and-iteration)
 directly. In `foreach (ref item, let i in dst)`, the checker suspends `dst`.
 Access to a second span requires proof of disjointness. The unconditional

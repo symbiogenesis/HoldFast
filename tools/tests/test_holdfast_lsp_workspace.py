@@ -841,7 +841,7 @@ def _navigation_reuse() -> None:
 
 def _signature_search() -> None:
     with temporary_directory(prefix="holdfast-workspace-filters-") as workspace:
-        packages_root = TOOLS.parent / "examples/math-packages"
+        packages_root = TOOLS.parent / "stdlib"
         source = (packages_root / "sequences/v1/Search.hf").read_text(encoding="utf-8")
         search = _module(workspace, "sequences", "Sequences.Search", source)
         _module(workspace, "helpers", "Math.Values",

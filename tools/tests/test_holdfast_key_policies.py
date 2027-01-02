@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise explicit [key policies](../../examples/math-packages/key-policies/v1/Keys.hf) across a package lock."""
+"""Exercise explicit [key policies](../../stdlib/key-policies/v1/Keys.hf) across a package lock."""
 
 import shutil
 
@@ -8,13 +8,12 @@ from toolchain import assurance_presets, packages
 from toolchain.ast import HoldFastError
 
 ROOT = TOOLS.parent
-WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _policy_client() -> None:
     with temporary_directory() as workspace:
-        for name in ("key-policies", "key-client"):
-            shutil.copytree(WORKSPACE / name, workspace / name)
+        shutil.copytree(ROOT / "stdlib/key-policies", workspace / "key-policies")
+        shutil.copytree(ROOT / "examples/math-packages/key-client", workspace / "key-client")
         lock = workspace / "tags.lock"
         packages.lock_package(ROOT, workspace, "key-client", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(

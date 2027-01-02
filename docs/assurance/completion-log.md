@@ -7742,7 +7742,7 @@ return a witness from executable code.
 ## Q25hj · Package common values, arithmetic, bytes and text helpers
 
 Rocq checked 14 public
-[range and order laws](../../examples/math-packages/common/v1/Common.hf)
+[range and order laws](../../stdlib/common/v1/Common.hf)
 and four [importing proofs](../../examples/math-packages/slices/v1/Slices.hf)
 without added assumptions. The [controls](../../tools/tests/test_holdfast_common_laws.py)
 reject a stale lock, an inclusive upper bound, a broken maximum, an invalid
@@ -7772,7 +7772,7 @@ matches and the domains of inferred binders imported from another module.
 The [settings cases](../../examples/math-packages/settings/v1/lookup.toml)
 froze the sort, cut and first-value observations in `94370d7d`. The
 [locked caller](../../examples/math-packages/settings/v1/Lookup.hf)
-uses the opaque [byte search](../../examples/math-packages/sequences/v1/Search.hf)
+uses the opaque [byte search](../../stdlib/sequences/v1/Search.hf)
 partition for a first hit, a gap and a miss at the end. Removing the
 strict prefix loses the first-hit proof. Linked and standalone kernel
 replay checked the caller without added assumptions. Swapping the order
@@ -7915,7 +7915,7 @@ scope than the native comparisons.
 This part of [Q25hn](../../PLAN.md#q25hn) carries 16 h (8–24).
 The remaining 64 h (40–88) cover installation and the independent
 two-host trial. The [starter guide](../../examples/lookup.md) and
-[cases](../../examples/lookup.cases.toml) use a separate settings lock.
+[cases](../../lookup.cases.toml) use a separate settings lock.
 The native test checks the first duplicate, a missing key, its insertion
 point and unchanged bytes. Rocq replay checked 118 claims without added
 assumptions. After a provider rename, the old lock refused the changed
@@ -9056,7 +9056,7 @@ Python implementation and resident executable open.
 
 The [indexed lending checks](../../tools/tests/test_holdfast_indexed_iteration.py)
 cover the current position, early return, element writeback, loop exits
-and refusal of conflicting accesses. The [first-match client](../../examples/math-packages/sequences/v1/Search.hf)
+and refusal of conflicting accesses. The [first-match client](../../stdlib/sequences/v1/Search.hf)
 uses a shared element loan and its index. [Loan escape diagnostics](../../tools/tests/test_holdfast_elaborate.py)
 locate the borrow and return.
 
@@ -9921,7 +9921,7 @@ changes the import set. Moving a reference within the source preserves it.
 
 ## Gathering vector elements
 
-The [selection package](../../examples/math-packages/selection/v1/Selection.hf)
+The [selection package](../../stdlib/selection/v1/Selection.hf)
 uses bounded indices to reorder or repeat values. The
 [Rocq checks](../../tools/tests/test_holdfast_gather.py) cover the value at
 each output position and the two-byte round trip. The
@@ -11403,7 +11403,7 @@ does not establish behavioral equivalence.
 The [bounds replay](../../tools/tests/test_holdfast_bounds.py) checks
 absence at and beyond the end, preservation of every successful position,
 agreement with two vector reads and division by the original positive input.
-The [library](../../examples/math-packages/helpers/v1/Bounds.hf) rejects
+The [library](../../stdlib/helpers/v1/Bounds.hf) rejects
 mismatched vector bounds and requires a checked divisor.
 
 ## Generic verdict transfers and executable error mapping
@@ -11663,7 +11663,7 @@ on `LowerBound` all failed.
 ## Return the quotient and remainder of checked natural division
 
 The [bounds tests](../../tools/tests/test_holdfast_bounds.py) replayed
-the [DivRem laws](../../examples/math-packages/helpers/v1/Bounds.hf) in
+the [DivRem laws](../../stdlib/helpers/v1/Bounds.hf) in
 Rocq for every successful divisor conversion. Both components agreed with
 natural division and remainder. Swapping the expected components and
 passing a raw divisor each failed.
@@ -13589,7 +13589,7 @@ counts against the independent parse. [Native parsing](../../PLAN.md#q25de)
 
 ## Bounded hash map for 32-bit keys
 
-The [collections package](../../examples/math-packages/collections/v1/HashMap.hf)
+The [collections package](../../stdlib/collections/v1/HashMap.hf)
 supports lookup, insertion, replacement, removal and clearing in caller-owned
 storage. The [locked replay](../../tools/tests/test_holdfast_bounded_collections.py#_client)
 checks the source contracts and the importing route lookup. These include
@@ -13608,3 +13608,15 @@ map took 5.95 ns. At 32,768 bindings with full-width keys, the hash map
 took 7.49 ns per lookup and 28.71 ns per removal and fresh insertion.
 These [measurements](../../tools/tests/test_holdfast_hashmap.py#_benchmark)
 describe this host and workload.
+
+## HoldFast standard library workspace
+
+The [library packages](../../stdlib/README.md) resolve independently.
+The [workspace checks](../../tools/tests/test_holdfast_stdlib.py) compare
+provider identities through an example client and cover the library in the
+[offline reference](../../tools/tests/test_holdfast_offline_reference.py).
+The [encoding checks](../../tools/tests/test_holdfast_encoding.py) replay
+both branches of optional and fallible chaining and fallback, including
+a missing field and overflow at either addition. The [C driver](../../tools/tests/fixtures/encoding.c)
+checks an in-place byte swap and its inverse for every 16-bit word,
+including suffix preservation and refusal on short buffers.

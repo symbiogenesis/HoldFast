@@ -137,6 +137,21 @@ run `python tools/run.py holdfast-playground` and open the URL it prints.
 For the Monaco editor, run `python tools/run.py holdfast-site --prepare-monaco`
 before starting the Playground.
 
+## Use the standard library
+
+The [standard library](stdlib/README.md) includes ranges, checked arithmetic,
+byte order, UTF-8 slices, search and bounded collections. Its packages use
+explicit imports. For example, the [encoding client](examples/math-packages/encoding/v1/Encoding.hf)
+uses `Math.Values` to chain two checked additions and preserve the first error.
+
+From the repository root, lock that client with its library dependencies
+and check their proofs together.
+
+```console
+python tools/run.py holdfast-parser lock-package . encoding v1 --output encoding.lock
+python tools/run.py holdfast-parser check-assurance . encoding.lock --preset safe --replay-rocq
+```
+
 ## Test a package
 
 Run the [example suite](holdfast.tests.toml) with the native tools.
@@ -187,7 +202,7 @@ To explore the library from a checkout with the native tools installed,
 run `python tools/run.py holdfast-parser build-reference out/library`.
 Open `out/library/reference/index.html` for [quick guides](docs/tooling/authoring-tools.md#quick-guides)
 on ownership, contracts, proofs, errors and traps. Choose **Try a signature**.
-Remove `requires:forall` to see why the [linear search](examples/math-packages/sequences/v1/Search.hf)
+Remove `requires:forall` to see why the [linear search](stdlib/sequences/v1/Search.hf)
 can also take unsorted input. Add `--replay-rocq` when building the
 reference to check the proofs.
 

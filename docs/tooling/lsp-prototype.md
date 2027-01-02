@@ -503,8 +503,8 @@ For example, start the server on the [slices package](../../examples/math-packag
 in the native guest.
 
 ```console
-python3 tools/run.py holdfast-parser lock-package examples/math-packages slices v1 --output slices.lock
-python3 tools/run.py holdfast-lsp --package-definition examples/math-packages slices.lock
+python3 tools/run.py holdfast-parser lock-package . slices v1 --output slices.lock
+python3 tools/run.py holdfast-lsp --package-definition . slices.lock
 ```
 
 1. In `SliceIndex`, change `Common.OffsetBound(start, limit, offset)` to

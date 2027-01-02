@@ -50,6 +50,7 @@ static int wire(void) {
             ReadBigEndian(bytes, &value, &buf);
             if (value.tag != HF_TAG_Word_Truncated) return 6;
             if (WriteBigEndian(bytes, &buf, 0x1234) || WriteLittleEndian(bytes, &buf, 0x1234)) return 7;
+            if (SwapEndian16(bytes, &buf)) return 22;
             if (memcmp(bytes, (unsigned char[]){67, 7, 8, 9, 42}, sizeof bytes)) return 8;
         } else {
             for (unsigned int n = 0; n < 65536; ++n) {
@@ -63,6 +64,8 @@ static int wire(void) {
                 ReadBigEndian(bytes, &value, &buf);
                 if (value.tag != HF_TAG_Word_Decoded || value.data.Decoded.value != n ||
                     memcmp(bytes, be, sizeof bytes)) return 12;
+                if (!SwapEndian16(bytes, &buf) || memcmp(bytes, le, sizeof bytes)) return 23;
+                if (!SwapEndian16(bytes, &buf) || memcmp(bytes, be, sizeof bytes)) return 24;
             }
         }
         if (buf.cursor != 1 || buf.base != 1 || buf.length != length ||

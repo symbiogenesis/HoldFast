@@ -8,7 +8,7 @@ from tests.harness import TOOLS, Case, ensure, temporary_directory
 from toolchain import parser, sync_lowering
 
 _ROOT = TOOLS.parent
-_COLLECTIONS = _ROOT / "examples/math-packages/collections/v1"
+_COLLECTIONS = _ROOT / "stdlib/collections/v1"
 _DRIVER = TOOLS / "tests/fixtures/hashmap.c"
 
 

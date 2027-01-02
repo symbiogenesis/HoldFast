@@ -18,14 +18,13 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration
 
 ROOT = TOOLS.parent
-WORKSPACE = ROOT / "examples/math-packages"
 
 
 def _locked() -> None:
     with temporary_directory() as directory:
         lock = directory / "encoding.lock"
-        packages.lock_package(ROOT, WORKSPACE, "encoding", "v1", lock)
-        _, closure, modules = packages.checked_modules(ROOT, WORKSPACE, lock, build_findings={})
+        packages.lock_package(ROOT, ROOT, "encoding", "v1", lock)
+        _, closure, modules = packages.checked_modules(ROOT, ROOT, lock, build_findings={})
         _native(closure, modules)
         source = modules["Client.Encoding"].gallina
         module, = re.findall(r"^Module (HoldFastPackage_\w+)\.$", source, re.MULTILINE)
@@ -47,7 +46,7 @@ Print Assumptions short_write.
 """
         rocq_cache.replay_gallina("Encoding", source, audit, expected_reports=3, audit_module=module)
         report = assurance_presets.evaluate_package_assurance(
-            ROOT, WORKSPACE, lock, assurance_presets.parse_policy({"preset": "safe"}),
+            ROOT, ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}),
             replay=True, use_replay_cache=False,
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
@@ -56,7 +55,7 @@ Print Assumptions short_write.
         required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
                     "TransposeNone", "TransposeSome", "TransposeError", "LookupCases",
                     "PreserveSuccess", "TransformError", "FrameCases", "CheckFrameSize",
-                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "Append"}
+                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "SwapEndian16", "Append"}
         ensure(required <= proved, f"missing kernel proofs: {sorted(required - proved)}")
 
 
@@ -95,7 +94,7 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
             ensure(any(row["holdfast_op"] == law.holdfast_op and row["rocq_theorem"] == law.rocq_theorem
                        for row in related), f"missing {declaration} receipt for {key}")
     for prefix, op in (("Read", "holdfast_span_read"), ("Write", "holdfast_span_write")):
-        for declaration in [name for name in expected if name.startswith(prefix)] + ["TranscodeInto"]:
+        for declaration in [name for name in expected if name.startswith(prefix)] + ["TranscodeInto", "SwapEndian16"]:
             ensure(sum(row["declaration"] == declaration and row["c_symbol"] == op
                        and row["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte"
                        for row in operations) == 2, f"missing {op} sites in {declaration}")
@@ -109,8 +108,8 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
 def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        for name in ("helpers", "encoding"):
-            shutil.copytree(WORKSPACE / name, workspace / name)
+        shutil.copytree(ROOT / "stdlib/helpers", workspace / "helpers")
+        shutil.copytree(ROOT / "examples/math-packages/encoding", workspace / "encoding")
         lock = directory / "encoding.lock"
         packages.lock_package(ROOT, workspace, "encoding", "v1", lock)
         text = workspace / "helpers/v1/Text.hf"
@@ -148,6 +147,8 @@ def _refusals() -> None:
         wire.write_bytes(source.replace(b"    return false;", b"    return true;", 1))
         refuse("Math.Wire")
         wire.write_bytes(source.replace(b"dst[0usize] = src[1usize];", b"dst[0usize] = src[0usize];"))
+        refuse("Math.Wire")
+        wire.write_bytes(source.replace(b"buffer[1usize] = first;", b"buffer[1usize] = second;"))
         refuse("Math.Wire")
         wire.write_bytes(source)
         frames = workspace / "encoding/v1/Frames.hf"

@@ -96,3 +96,22 @@ else old(dst))
     }
     return false;
 }
+
+/// Reverse the byte order of the first 16-bit word in place. Leave a short span unchanged.
+public bool SwapEndian16(ref Span<byte> buffer)
+    ~> writes(buffer)
+    requires buffer.CanRead && buffer.CanWrite
+    ensures result == (2usize <= buffer.Length)
+    ensures buffer == (if (2usize <= old(buffer).Length) old(buffer).Write(0usize, old(buffer)[1usize]).Write(1usize, old(buffer)[0usize])
+else old(buffer))
+{
+    if (2usize <= buffer.Length)
+    {
+        let first = buffer[0usize];
+        let second = buffer[1usize];
+        buffer[0usize] = second;
+        buffer[1usize] = first;
+        return true;
+    }
+    return false;
+}

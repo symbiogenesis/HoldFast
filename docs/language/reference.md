@@ -686,7 +686,7 @@ locked imports, including opaque executable bodies. An arbitrary generic
 consumer cannot accept a pending verdict hidden in its type argument.
 Moving a value alone does not examine its verdict.
 
-Use [`MapError`](../../examples/math-packages/helpers/v1/Values.hf) to
+Use [`MapError`](../../stdlib/helpers/v1/Values.hf) to
 change the error type before propagation. The success branch preserves
 the value and skips the conversion. The failure branch applies the
 specified conversion once. The [frame-size client](../../examples/math-packages/encoding/v1/Frames.hf)

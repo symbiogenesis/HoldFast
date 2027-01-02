@@ -12,6 +12,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
+from toolchain import lookup_feedback as lesson
 from toolchain import offline_reference as reference
 from toolchain import package_cases, packages
 from toolchain.ast import HoldFastError
@@ -31,7 +32,9 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
     ensure(engine.read_text(encoding="utf-8") in page and
            index.read_text(encoding="ascii").replace("<", r"\u003c") in page, "browser and CLI indexes differ")
     lower = next(row for row in data["declarations"] if row["id"] == "Sequences.Search.LowerBound")
-    provider = bundle / reference.WORKSPACE / lower["path"]
+    provider = bundle / lower["path"]
+    ensure(lower["path"] == "stdlib/sequences/v1/Search.hf" and 'href="../stdlib/sequences/v1/Search.hf"' in page
+           and 'href="../examples/math-packages/settings/v1/Lookup.hf"' in page, "incorrect library or example link")
     ensure(lower["instance"] == json.loads(lock.read_bytes())["packages"]["sequences"]["instance"]
            and lower["source_sha256"] == file_sha256(provider)
            and provider.read_bytes()[slice(*lower["span"])].startswith(b"public usize LowerBound("),
@@ -45,7 +48,7 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
     ensure(sorted(data["guides"]) == topics, "missing offline guide")
     for item in data["guides"].values():
         row = next(row for row in data["declarations"] if row["id"] == item["example"])
-        source = (bundle / reference.WORKSPACE / row["path"]).read_bytes()[slice(*row["span"])]
+        source = (bundle / row["path"]).read_bytes()[slice(*row["span"])]
         ensure(item["source"] == source.decode() and item["title"] in page,
                "guide detached from the checked example or missing from the page")
     if node is None:
@@ -93,6 +96,8 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            "inconsistent generic variable matching")
     ensure(query('sig:"(Option<Result<?v,?e>>)->Result<Option<?v>,?e>"') == ["Math.Values.Transpose"],
            "nested optional results lost their generic signature")
+    ensure(query('sig:"(Option<?x>,Fn(?x)->Option<?y>)->Option<?y>"') == ["Math.Values.BindOption"],
+           "optional chaining lost its generic signature")
     ensure(query('sig:"(Nat,NonZero)->Nat"') == ["Math.Bounds.DivCeil", "Math.Bounds.Divide"],
            "checked division signatures missing from the library")
     ensure(query('sig:"(Nat,NonZero)->(Nat,Nat)"') == ["Math.Bounds.DivRem"],
@@ -118,9 +123,11 @@ def _build() -> None:
         ensure(result["kernel_replayed"] is False and result["endpoint"] == "diagnostic-only"
                and Path(result["page"]) == output / reference.PAGE
                and Path(result["search"]) == output / reference.SEARCH, "incorrect publication report")
-        for path in (*reference.FILES, "examples/lookup.md", "examples/lookup.c", "examples/lookup.cases.toml"):
+        for path in (*reference.FILES, "examples/lookup.md", "examples/lookup.c", "lookup.cases.toml"):
             ensure((output / path).is_file(), f"missing reference file: {path}")
-        ensure(not (output / reference.WORKSPACE / "bindings").exists(), "copied unrelated package")
+        ensure(not (output / "examples/math-packages/bindings").exists(), "copied unrelated package")
+        ensure((output / packages.WORKSPACE_MANIFEST).read_bytes() == (ROOT / packages.WORKSPACE_MANIFEST).read_bytes(),
+               "missing or altered package roots")
         page = (output / reference.PAGE).read_text(encoding="utf-8")
         _search(output, page, re.findall(r'<article id="([^"]+)">', page))
         with raises(ValueError):
@@ -138,12 +145,13 @@ def _build() -> None:
 
 def _reference() -> None:
     with temporary_directory() as bundle:
-        workspace = bundle / reference.WORKSPACE
-        shutil.copytree(ROOT / reference.WORKSPACE, workspace)
+        for directory in ("stdlib", "examples/math-packages"):
+            shutil.copytree(ROOT / directory, bundle / directory)
+        shutil.copyfile(ROOT / packages.WORKSPACE_MANIFEST, bundle / packages.WORKSPACE_MANIFEST)
         lock = bundle / reference.LOCK
-        catalog = workspace / "guide/v1/catalog.toml"
+        catalog = bundle / "examples/math-packages/guide/v1/catalog.toml"
         original = catalog.read_bytes()
-        provider = workspace / "sequences/v1/Order.hf"
+        provider = bundle / "stdlib/sequences/v1/Order.hf"
         provider.write_bytes(provider.read_bytes().replace(
             b"Slice a sequence", b"</script><script>bad()</script> Slice a sequence",
         ))
@@ -200,7 +208,7 @@ def _reference() -> None:
         ):
             ensure(original.count(old) == 1, f"ambiguous catalog mutation {old!r}")
             catalog.write_bytes(original.replace(old, new))
-            packages.lock_package(ROOT, workspace, "guide", "v1", lock)
+            packages.lock_package(ROOT, bundle, "guide", "v1", lock)
             with raises(ValueError) as refusal:
                 reference.render(ROOT, bundle, replay_rocq=False)
             ensure(message in str(refusal.exception), str(refusal.exception))
@@ -208,32 +216,28 @@ def _reference() -> None:
 
 def _starter() -> None:
     with temporary_directory() as base:
-        workspace = base / "math-packages"
-        for name in ("common", "sequences", "settings"):
-            shutil.copytree(ROOT / reference.WORKSPACE / name, workspace / name)
-        for file in ("lookup.c", "lookup.cases.toml"):
-            shutil.copyfile(ROOT / "examples" / file, base / file)
-        lock = base / Path(reference.STARTER_LOCK).name
-        manifest = base / "lookup.cases.toml"
-        packages.lock_package(ROOT, workspace, "settings", "v1", lock)
+        lesson._stage(ROOT, base)
+        lock = base / reference.STARTER_LOCK
+        manifest = base / lesson.MANIFEST
+        packages.lock_package(ROOT, base, "settings", "v1", lock)
         report = package_cases.run_manifest(ROOT, manifest)
         native, proof = cast("list[dict[str, object]]", report["cases"])
         ensure(native["endpoint"] == "native-c11-observation"
                and "First 8 at index 1" in str(native["observations"]), "wrong native lookup")
         ensure(proof["endpoint"] == "source-verified" and not proof["kernel_assumptions"]
                and proof["lock_sha256"] == file_sha256(lock), "lookup proof lost its lock or gained assumptions")
-        provider = workspace / "sequences/v1/Search.hf"
+        provider = base / lesson.SEARCH
         original = provider.read_bytes()
         provider.write_bytes(original.replace(b"LowerBound", b"NewCut"))
         with raises(ValueError) as stale:
             package_cases.run_manifest(ROOT, manifest, names=("lookup-proof",))
         ensure("stale package lock" in str(stale.exception), str(stale.exception))
         edited = base / "edited.lock.json"
-        packages.lock_package(ROOT, workspace, "settings", "v1", edited)
+        packages.lock_package(ROOT, base, "settings", "v1", edited)
         with raises(HoldFastError) as broken:
-            packages.checked_modules(ROOT, workspace, edited, linked_proofs=True)
+            packages.checked_modules(ROOT, base, edited, linked_proofs=True)
         error = broken.exception
-        caller = (workspace / "settings/v1/Lookup.hf").read_text(encoding="utf-8").splitlines()
+        caller = (base / lesson.CALLER).read_text(encoding="utf-8").splitlines()
         ensure(error.kind == "name" and "Settings.Lookup" in error.message and "Search.LowerBound" in error.message
                and caller[error.line - 1][error.column - 1:].startswith("LowerBound"),
                str(broken.exception))

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check [positions and divisors](../../examples/math-packages/helpers/v1/Bounds.hf) for all natural inputs."""
+"""Check [positions and divisors](../../stdlib/helpers/v1/Bounds.hf) for all natural inputs."""
 
 import re
 import shutil
@@ -9,7 +9,7 @@ from toolchain import packages, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
 ROOT = TOOLS.parent
-WORKSPACE = ROOT / "examples/math-packages"
+WORKSPACE = ROOT / "stdlib"
 
 
 def _bounds() -> None:

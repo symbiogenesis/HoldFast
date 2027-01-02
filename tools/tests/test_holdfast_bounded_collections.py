@@ -22,7 +22,6 @@ from toolchain.ast import HoldFastError
 
 INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
-_PACKAGES = _ROOT / "examples/math-packages"
 _PROVIDER = Path("collections/v1/Bytes.hf")
 _CLIENT = Path("containers/v1/Client.hf")
 _SLOTS = _ROOT / "examples/collection_slots.hf"
@@ -33,9 +32,9 @@ _OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "Move
 def _client() -> None:
     with temporary_directory() as directory:
         lock = directory / "containers.lock"
-        packages.lock_package(_ROOT, _PACKAGES, "containers", "v1", lock)
+        packages.lock_package(_ROOT, _ROOT, "containers", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(
-            _ROOT, _PACKAGES, lock, assurance_presets.parse_policy({"preset": "safe"}), replay=True,
+            _ROOT, _ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}), replay=True,
         )
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
                and not report.coverage["assumptions"], f"unaudited collection claims: {report.violations}")
@@ -52,8 +51,8 @@ def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
         lock = directory / "containers.lock"
-        for name in ("collections", "containers"):
-            shutil.copytree(_PACKAGES / name, workspace / name)
+        shutil.copytree(_ROOT / "stdlib/collections", workspace / "collections")
+        shutil.copytree(_ROOT / "examples/math-packages/containers", workspace / "containers")
         provider, client = workspace / _PROVIDER, workspace / _CLIENT
         accepted = provider.read_bytes()
         customer = client.read_bytes()
@@ -98,7 +97,7 @@ def _refusals() -> None:
 
 
 def _loan() -> str:
-    source = (_PACKAGES / _PROVIDER).read_bytes() + b"""
+    source = (_ROOT / "stdlib" / _PROVIDER).read_bytes() + b"""
 private byte Observe(in byte saved, bool removed) ensures result == saved { return saved; }
 
 public byte SnapshotFifo(ref Span<byte> src, ref usize h, ref usize n,
@@ -209,7 +208,7 @@ def _bounds(unit: sync_lowering.LoweredModule) -> None:
     ensure(loop["declaration"] == "Position" and loop["c_symbol"] == "for"
            and loop["rocq_theorem"] == "RuntimeOwnership.bounded_iter_step_laws"
            and any("for (i =" in line for line in lines[start - 1:end]), f"wrong scan receipt: {loop}")
-    provider = (_PACKAGES / _PROVIDER).read_bytes()
+    provider = (_ROOT / "stdlib" / _PROVIDER).read_bytes()
     for site in unit.source_map:
         left, right = cast("list[int]", site["source_span"])
         if provider[left:right].strip() == b"return i;":
@@ -295,7 +294,7 @@ def _backing_receipts(unit: sync_lowering.LoweredModule) -> None:
 
 
 def _native() -> None:
-    source = (_PACKAGES / _PROVIDER).read_bytes()
+    source = (_ROOT / "stdlib" / _PROVIDER).read_bytes()
     lowered = _lower(source)
     _bounds(lowered)
     unit = _instrumented(lowered)

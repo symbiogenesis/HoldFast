@@ -71,7 +71,9 @@ def qualify(root: Path) -> dict[str, object]:
     evidence: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
-        for package in ("common/v1", "sequences/v1", "settings/v2", "settings-caller/v1"):
+        for package in ("common/v1", "sequences/v1"):
+            shutil.copytree(root / "stdlib" / package, workspace / package)
+        for package in ("settings/v2", "settings-caller/v1"):
             shutil.copytree(root / "examples/math-packages" / package, workspace / package)
         lock = Path(directory) / "client.lock"
         sort = workspace / "settings/v2/PairedSort.hf"

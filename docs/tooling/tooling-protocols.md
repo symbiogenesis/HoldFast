@@ -377,11 +377,11 @@ Add `--human` to see how each import is reached. For example, lock the
 and inspect its `Fits` definition.
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages bookings v1 --output bookings.lock
-python tools/run.py holdfast-parser analyze-package-facts examples/math-packages bookings.lock Booking.Slots Fits --human
+python tools/run.py holdfast-parser lock-package . bookings v1 --output bookings.lock
+python tools/run.py holdfast-parser analyze-package-facts . bookings.lock Booking.Slots Fits --human
 ```
 
-`Fits` calls [`Math.Common.Length`](../../examples/math-packages/common/v1/Common.hf)
+`Fits` calls [`Math.Common.Length`](../../stdlib/common/v1/Common.hf)
 directly and reaches `Math.Common.Contains` through the private helper
 `OpenAt`. Each arrow shows the half-open UTF-8 byte span of the reference
 in the selected module. The tree shares common prefixes and gives one

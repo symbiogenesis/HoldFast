@@ -100,7 +100,8 @@ failures as replayable regressions in the owning tests.
 
 ## Offline library reference
 
-Build a searchable copy from the checkout with the
+Build a searchable copy of the [standard library](../../stdlib/README.md)
+from the checkout with the
 [native tools](../../tools/README.md#native-tooling). Choose a new output
 directory. On Linux use `python3`.
 
@@ -148,7 +149,7 @@ inventory in both directions. Law links must point to a public lemma or
 theorem. They express editorial relationships. Only the checked statements
 supply proof evidence. The refusal example removes sortedness from
 `Settings.Lookup.Locate`. The checker must identify the edited call and
-the exact [sortedness requirement](../../examples/math-packages/sequences/v1/Search.hf)
+the exact [sortedness requirement](../../stdlib/sequences/v1/Search.hf)
 of `Sequences.Search.LowerBound` in the locked provider.
 
 The bundle verifier regenerates the page from the locked sources and
@@ -189,7 +190,7 @@ or paste the following query into **Search the library**.
 module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads requires:forall
 ```
 
-Compare the two results in the [search module](../../examples/math-packages/sequences/v1/Search.hf).
+Compare the two results in the [search module](../../stdlib/sequences/v1/Search.hf).
 Looking for 6 in the sorted bytes 3, 8, 8 gives an insertion point of 1 with
 `LowerBound`. The same lookup with `BinarySearch` returns the length, 3, to
 signal a miss. Append `ensures:"result <= keys.Length"` to find the explicit
@@ -204,7 +205,7 @@ Use double quotes around values with spaces.
 | --- | --- |
 | `module:Sequences.Search`, `package:sequences@v1`, `kind:lemma` | Exact module, package with optional revision, or declaration kind |
 | `mode:in`, `type:Span<byte>`, `returns:usize` | A parameter modifier, a parameter type without its modifiers or the result type, or just the result type |
-| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../examples/math-packages/helpers/v1/Values.hf). |
+| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../stdlib/helpers/v1/Values.hf). |
 | `effect:reads`, `effect:reads(keys)` | An individual declared effect by name or full spelling |
 | `requires:forall`, `ensures:"result <="`, `restores:owner` | Consecutive tokens in one clause of that kind |
 

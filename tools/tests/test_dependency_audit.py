@@ -148,6 +148,15 @@ def _workspace_inventory() -> None:
         rows = dependencies._workspace_packages(root, paths)
         ensure([row.status for row in rows] == ["current", "error", "manual", "error"],
                "a sibling workspace or unrelated external export satisfied a missing pin")
+        package("stdlib", "common")
+        package("math", "slices", 'common = "v1"')
+        package("other", "slices", 'common = "v1"')
+        (root / "holdfast-workspace.toml").write_text('roots = ["stdlib", "math"]\n', encoding="utf-8")
+        rows = dependencies._workspace_packages(root, paths, configured=True)
+        ensure([row.status for row in rows[-2:]] == ["current", "error"], "incorrect library visibility")
+        package("math", "common")
+        with raises(ValueError):
+            dependencies._workspace_packages(root, paths, configured=True)
         (root / paths[0]).write_text('name = "dispatch"\nrevision = "v2"\n', encoding="utf-8")
         with raises(ValueError):
             dependencies._workspace_packages(root, paths)

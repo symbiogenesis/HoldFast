@@ -33,7 +33,6 @@ from toolchain.signature_fields import search_fields
 from toolchain.source import SourceIndex
 from toolchain.source_file import ensure_unchanged, read_source
 
-WORKSPACE = "examples/math-packages"
 LOCK = "reference/guide.lock.json"
 PAGE = "reference/index.html"
 SEARCH = "reference/search.mjs"
@@ -83,7 +82,7 @@ def _entries(closure: packages.Closure, outputs: Mapping[str, CheckedElaboration
                 if not doc or not doc.text.strip() or key in entries:
                     raise ValueError(f"missing documentation or ambiguous export for {key}")
                 entries[key] = Entry(module, str(node["kind"]), doc.text, source[start:end].decode(),
-                                     f"{package}/{row['revision']}/{path}", start, {
+                                     f"{packages.package_path(closure.lock, package)}/{path}", start, {
                                          "package": package, "revision": row["revision"], "instance": row["instance"],
                                          "source_sha256": outputs[module].source_sha256, "span": [start, end],
                                          **search_fields(source, node),
@@ -218,7 +217,7 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
             f'<code>import {escape(module)};</code>{code}'
             + refusal.get(key, "")
             + (f"<p>Related declarations · {related}</p>" if related else "")
-            + f'<a href="../{WORKSPACE}/{escape(entry.path)}">Open {escape(entry.path)}</a></article>'
+            + f'<a href="../{escape(entry.path)}">Open {escape(entry.path)}</a></article>'
         )
     template = Template(Path(__file__).with_name("offline_reference.html").read_text(encoding="utf-8"))
     data = canonical_bytes({
@@ -246,10 +245,9 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
 
 
 def _upgrade(root: Path, artifacts: Path, *, replay_rocq: bool) -> dict[str, bytes]:
-    workspace = artifacts / WORKSPACE
-    caller = parser.read_source(workspace / "roster/v1/Shifts.hf")
+    caller = parser.read_source(artifacts / "examples/math-packages/roster/v1/Shifts.hf")
     report = package_evidence.compare_locked_packages(
-        root, workspace, artifacts / MAP_LOCKS["v1"], workspace, artifacts / MAP_LOCKS["v2"],
+        root, artifacts, artifacts / MAP_LOCKS["v1"], artifacts, artifacts / MAP_LOCKS["v2"],
         client_source=caller, client_module="Roster.Shifts", replay_rocq=replay_rocq, review_api=True,
     )
     files = release_upgrade.render(report, replay_rocq=replay_rocq)
@@ -266,14 +264,14 @@ def render(
     root: Path, artifacts: Path, *, replay_rocq: bool, releases: Mapping[str, ReleaseSignatures] | None = None,
 ) -> dict[str, bytes]:
     """Reconstruct a page only after checking the imports, examples and reviewed catalog."""
-    workspace, lock = artifacts / WORKSPACE, artifacts / LOCK
-    raw, closure, outputs = packages.checked_modules(root, workspace, lock, linked_proofs=True)
+    lock = artifacts / LOCK
+    raw, closure, outputs = packages.checked_modules(root, artifacts, lock, linked_proofs=True)
     starter = artifacts / STARTER_LOCK
     starter_bytes, _, name, revision = packages.read_lock(starter)
     if (name, revision) != ("settings", "v1"):
         raise ValueError("lookup exercise requires settings@v1")
-    packages.recheck_locked_inputs(root, workspace, starter, starter_bytes)
-    catalog_path = workspace / "guide/v1/catalog.toml"
+    packages.recheck_locked_inputs(root, artifacts, starter, starter_bytes)
+    catalog_path = packages.package_directory(artifacts, closure.lock, "guide") / "catalog.toml"
     if closure.lock["root"] != ["guide", "v1"] or catalog_path.resolve() not in closure.files:
         raise ValueError("reference needs the locked guide@v1 catalog")
     data = catalog_path.read_bytes()
@@ -294,7 +292,7 @@ def render(
     guides = _guides(catalog["guides"], entries, spec["example"])
     reference = _render(entries, catalog["tasks"], links, guides, {spec["example"]: refusal},
                         sha256_bytes(raw), replay_rocq=replay_rocq)
-    packages.recheck_locked_inputs(root, workspace, lock, raw)
+    packages.recheck_locked_inputs(root, artifacts, lock, raw)
     inventory = {LOCK: package_evidence.public_signatures(raw, closure, outputs)}
     for path, release in (releases or {}).items():
         packages.recheck_locked_inputs(root, artifacts / release.workspace, artifacts / path, release.raw_lock)
@@ -311,10 +309,10 @@ def publish(
     if any((artifacts / rel).resolve() != artifacts.resolve() / rel for rel in FILES):
         raise ValueError("reference destination follows a filesystem alias")
     (artifacts / UPGRADE).mkdir(parents=True, exist_ok=True)
-    packages.lock_package(root, artifacts / WORKSPACE, "guide", "v1", artifacts / LOCK)
-    packages.lock_package(root, artifacts / WORKSPACE, "settings", "v1", artifacts / STARTER_LOCK)
+    packages.lock_package(root, artifacts, "guide", "v1", artifacts / LOCK)
+    packages.lock_package(root, artifacts, "settings", "v1", artifacts / STARTER_LOCK)
     for revision, rel in MAP_LOCKS.items():
-        packages.lock_package(root, artifacts / WORKSPACE, "finite-maps", revision, artifacts / rel)
+        packages.lock_package(root, artifacts, "finite-maps", revision, artifacts / rel)
     for path, data in render(root, artifacts, replay_rocq=replay_rocq, releases=releases).items():
         with atomic_path(artifacts / path) as pending:
             pending.write_bytes(data)
@@ -329,15 +327,15 @@ def build(root: Path, destination: Path, *, replay_rocq: bool) -> dict[str, obje
             raise ValueError("reference output requires a new directory and an unaliased path")
 
     check_target()
-    inputs = {root / "examples" / name for name in ("lookup.md", "lookup.c", "lookup.cases.toml")}
+    inputs = {root / name for name in ("examples/lookup.md", "examples/lookup.c", "lookup.cases.toml")}
     for package, revision in (("guide", "v1"), ("roster", "v1"), ("finite-maps", "v2")):
-        inputs.update(packages.resolve(root / WORKSPACE, package, revision, {}).files)
+        inputs.update(packages.resolve(root, package, revision, {}).files)
     tracked = corpus.read_index(root).indexed
     sources = {}
     for path in sorted(inputs):
         name = path.relative_to(root).as_posix()
         if name not in tracked or path.resolve() != path:
-            raise ValueError(f"reference needs an unaliased, tracked example: {name}")
+            raise ValueError(f"reference needs an unaliased, tracked input: {name}")
         sources[name] = read_source(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as directory:

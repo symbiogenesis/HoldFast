@@ -4,8 +4,8 @@ In a checkout with the [native tools](../../tools/README.md#native-tooling),
 try the following in Linux or WSL.
 
 ```console
-python3 tools/run.py holdfast-parser lock-package examples/math-packages slices v1 --output slices.lock
-python3 tools/run.py holdfast-parser suggest-proof examples/math-packages slices.lock examples/math-packages/slices/v1/Slices.hf --line 17 --human
+python3 tools/run.py holdfast-parser lock-package . slices v1 --output slices.lock
+python3 tools/run.py holdfast-parser suggest-proof . slices.lock examples/math-packages/slices/v1/Slices.hf --line 17 --human
 ```
 
 The second command temporarily reopens the justification on line 17 of
@@ -63,7 +63,7 @@ of the previous justification and all provider bodies.
 In [`SliceIndex`](../math-packages/slices/v1/Slices.hf), the missing step
 is `start + offset < limit`. The probe displays it as
 `Eq(bool, <(+(start, offset), limit), true)`. The conclusion of
-[`OffsetBound`](../math-packages/common/v1/Common.hf) matches. The script
+[`OffsetBound`](../../stdlib/common/v1/Common.hf) matches. The script
 uses the lemma's parameter order to suggest
 `Common.OffsetBound(start, limit, offset)`.
 

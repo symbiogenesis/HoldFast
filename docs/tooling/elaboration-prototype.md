@@ -410,7 +410,7 @@ post-state computations are opaque.
 
 The exported theorem names each updated parameter separately, even when two
 updates compute the same value. For example,
-[`Append`](../../examples/math-packages/collections/v1/Bytes.hf) promises
+[`Append`](../../stdlib/collections/v1/Bytes.hf) promises
 the state of a single write at the old count when space remains. A full
 buffer keeps its contents and count. The importing
 [`Record`](../../examples/math-packages/containers/v1/Client.hf) proves
@@ -1306,6 +1306,25 @@ python tools/run.py holdfast-parser lock-package examples/packages scale v1 --ou
 python tools/run.py holdfast-parser build-package examples/packages scale.lock --output scale.json
 ```
 
+A workspace normally contains its package directories directly. To keep
+libraries separate from clients, place a `holdfast-workspace.toml` file at
+the workspace root. The [checkout manifest](../../holdfast-workspace.toml)
+selects the [standard library](../../stdlib/README.md) and its examples.
+Use `.` as the workspace from the repository root for a client that
+imports a library module.
+
+```toml
+roots = ["stdlib", "examples/math-packages"]
+```
+
+The file declares one to 64 distinct existing subdirectories relative to
+the workspace. The resolver searches only those directories. It rejects
+filesystem aliases, paths outside the workspace and package names present
+in more than one root, even at different revisions. The lock binds the
+manifest bytes and the relative root of each selected package. Moving the
+whole workspace preserves the lock. Moving a package between roots requires
+a new lock.
+
 Dependencies must resolve to one revision per package. A module can import
 from its own package or a direct dependency. Instance digests distinguish
 nominal declarations across package closures. The builder checks missing
@@ -1506,7 +1525,7 @@ checks the same source against both layouts in Rocq.
 ### Gathering vector elements
 
 For positions supplied as natural numbers, start with
-[`Math.Bounds`](../../examples/math-packages/helpers/v1/Bounds.hf).
+[`Math.Bounds`](../../stdlib/helpers/v1/Bounds.hf).
 `TryIndex(n, i)` returns `Option<Fin<n>>`. The empty vector has no valid
 positions. For a nonempty vector, zero selects its head. For a successor
 position, the function checks the preceding position in the shorter vector
@@ -1547,7 +1566,7 @@ Run the proofs and refusal test in Linux or WSL.
 python3 tools/run.py test --only holdfast_bounds --require-toolchain
 ```
 
-[`Math.Selection`](../../examples/math-packages/selection/v1/Selection.hf)
+[`Math.Selection`](../../stdlib/selection/v1/Selection.hf)
 provides `Gather(values, indices)`. Given `Vec<T, n>` and `Vec<Fin<n>, m>`,
 it returns `Vec<T, m>`. Each selector carries the input bound. The number
 of selectors determines the output length, which can exceed the input
@@ -1560,7 +1579,7 @@ and two restore the original pair. `GatherEmpty` covers an empty selection
 and `RepeatValue` selects a singleton's only element twice.
 
 ```console
-python tools/run.py holdfast audit examples/math-packages/selection/v1/Selection.hf --show ReverseTwice
+python tools/run.py holdfast audit stdlib/selection/v1/Selection.hf --show ReverseTwice
 ```
 
 The [Rocq tests](../../tools/tests/test_holdfast_gather.py) prove that for
@@ -1569,7 +1588,7 @@ any `i` of type `Fin<m>`, reading the result at `i` yields
 that selecting the same index twice returns two copies of that value.
 These are mathematical values. The proofs grant no permission to duplicate
 an owned resource or write through a loan. For byte order in caller-owned
-storage, see [`TranscodeInto`](../../examples/math-packages/helpers/v1/Wire.hf)
+storage, see [`TranscodeInto`](../../stdlib/helpers/v1/Wire.hf)
 and the [encoding client](#encoding-a-field).
 
 ### Encoding a field
@@ -1579,26 +1598,34 @@ to compare the two errors using natural numbers. The native client below
 checks conversions and additions on fixed-width integers.
 
 Lock the [encoding client](../../examples/math-packages/encoding/v1/Encoding.hf)
-to select its [helper modules](../../examples/math-packages/helpers/v1/holdfast-package.toml),
+to select its [helper modules](../../stdlib/helpers/v1/holdfast-package.toml),
 then replay its proofs.
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages encoding v1 --output encoding.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages encoding.lock --preset safe --replay-rocq
+python tools/run.py holdfast-parser lock-package . encoding v1 --output encoding.lock
+python tools/run.py holdfast-parser check-assurance . encoding.lock --preset safe --replay-rocq
 ```
 
 | Task | Operation and outcome |
 | --- | --- |
-| Look up a byte | [`Math.Values`](../../examples/math-packages/helpers/v1/Values.hf) supplies `Lookup` and `Narrow`. The client returns `None` for a missing entry, `Some(Err(OutOfRange))` for 256 and `Some(Ok(255))` for 255. |
+| Look up a byte | [`Math.Values`](../../stdlib/helpers/v1/Values.hf) supplies `Lookup` and `Narrow`. The client returns `None` for a missing entry, `Some(Err(OutOfRange))` for 256 and `Some(Ok(255))` for 255. |
 | Propagate a lookup error | `TryLookupByte` applies `Transpose` to `LookupByte`. A missing entry returns `Ok(None)`, 256 returns `Err(OutOfRange)` and 255 returns `Ok(Some(255))`. |
 | Combine failures | `FrameSize(254u16, 1u8)` returns `Ok(255)`. A payload of 255 plus one header byte gives `FrameTooLarge(Overflow)`. A payload of 256 fails earlier with `InvalidLength(OutOfRange)`. |
-| Change byte order | [`Math.Wire`](../../examples/math-packages/helpers/v1/Wire.hf) reads and writes unsigned 16-bit words. `Transcode(2usize, 2usize)` reads `34 12` in little-endian order and writes `12 34` in big-endian order. Reducing either length to one leaves all three destination bytes unchanged. |
-| Slice UTF-8 | [`Math.Text`](../../examples/math-packages/helpers/v1/Text.hf) checks the encoding and then the byte range. In `"aé!"`, two bytes starting at offset one encode `é`. Even an empty slice at offset two splits that scalar. |
+| Change byte order | [`Math.Wire`](../../stdlib/helpers/v1/Wire.hf) reads and writes unsigned 16-bit words. `Transcode(2usize, 2usize)` reads `34 12` in little-endian order and writes `12 34` in big-endian order. Reducing either length to one leaves all three destination bytes unchanged. |
+| Slice UTF-8 | [`Math.Text`](../../stdlib/helpers/v1/Text.hf) checks the encoding and then the byte range. In `"aé!"`, two bytes starting at offset one encode `é`. Even an empty slice at offset two splits that scalar. |
 | Append a number | `Append` takes a builder by value. Appending `=255` to `é` needs six bytes in total. With five, the returned builder keeps the prefix and reports `Fits == false`. |
 
 `Transpose` converts `Option<Result<T, E>>` to `Result<Option<T>, E>`.
 Its three laws preserve absence, the success payload and the error payload
 for any `T` and `E`.
+
+Use `BindOption` when the next operation also returns an option.
+`FieldOr` skips lookup for a missing index and uses `OptionOr` to supply a
+default for either kind of absence. For two operations with the same error
+type, `BindResult` preserves the first failure. `PacketLength` checks the
+header plus the payload before adding the trailer. `ResultOr` discards
+the error when the caller wants a fallback value. These four operations
+are mathematical definitions.
 
 In a mathematical definition, use `MapResult` to change the success type
 or `MapError` to change the error type. In `FrameSize`, the expression
@@ -1628,6 +1655,10 @@ the first byte access. Success reverses the first two source bytes
 into the destination and preserves its suffix. The client uses two
 disjoint slices of one five-byte buffer.
 
+For a single writable span, `Math.Wire.SwapEndian16(ref buffer)` exchanges
+the first two bytes in place and leaves the suffix unchanged. It returns
+`false` without accessing any byte if fewer than two are available.
+
 Lookup and slicing use immutable mathematical sequences. The
 [encoding tests](../../tools/tests/test_holdfast_encoding.py) also replay
 the client's observed bytes in Rocq and check the lowered C implementations
@@ -1639,22 +1670,22 @@ against [independent expected results](../../tools/tests/fixtures/encoding.c).
 ### Settings table
 
 Run the [settings caller](../../examples/math-packages/settings/v1/Lookup.hf)
-against the locked [sequence library](../../examples/math-packages/sequences/v1/holdfast-package.toml).
+against the locked [sequence library](../../stdlib/sequences/v1/holdfast-package.toml).
 
 ```console
-python tools/run.py holdfast-parser lock-package examples/math-packages settings v1 --output settings.lock
-python tools/run.py holdfast-parser check-assurance examples/math-packages settings.lock --preset safe --replay-rocq
+python tools/run.py holdfast-parser lock-package . settings v1 --output settings.lock
+python tools/run.py holdfast-parser check-assurance . settings.lock --preset safe --replay-rocq
 ```
 
-The [range library](../../examples/math-packages/common/v1/Common.hf) supplies
-half-open lengths and offset bounds for [generic slices](../../examples/math-packages/sequences/v1/Order.hf).
+The [range library](../../stdlib/common/v1/Common.hf) supplies
+half-open lengths and offset bounds for [generic slices](../../stdlib/sequences/v1/Order.hf).
 For byte spans, the binary search proof uses the descriptor and its byte
 reader in the same partition theorem as the [word searches](../../examples/lower_bound.hf).
 A forwarding function can use a provider's quantified postconditions and
 the restoration laws for both writable spans while the provider stays opaque.
 Removing the strict prefix leaves the caller unable to prove the first hit.
 
-In version 1, [`Sort`](../../examples/math-packages/sequences/v1/PairedSort.hf)
+In version 1, [`Sort`](../../stdlib/sequences/v1/PairedSort.hf)
 specifies the length test and preserves both spans' bytes on refusal.
 `Prepare` exports only the length test. Neither success contract establishes
 sortedness, so a caller of `Locate` must supply that proof separately. The
