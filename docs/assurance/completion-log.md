@@ -7522,7 +7522,7 @@ passed in WSL, including the 18 reconstruction theorems with zero axioms.
 Landed on 2026-12-12. This part of Q25hp carries 12 h (7–17), actual n/a.
 
 The [surface checker](../../tools/toolchain/lower_bound.py) matches both
-[searches](../../stdlib/sequences/LowerBound.hf), including the sortedness premise,
+[searches](../../stdlib/word-search/LowerBound.hf), including the sortedness premise,
 half-open partitions, progress measure and updates. The
 [Rocq model](../../tools/rocq/lower_bound.v) proves range splitting, point
 extension, frame preservation, monotonicity, safe midpoint arithmetic and
@@ -7648,7 +7648,7 @@ The [fold proof](../../tools/rocq/lower_bound_words.v#fold_agrees) identifies
 each result with the represented and integer searches using at most 64
 comparisons in those models. The generated fold has a different fuel bound.
 
-Both [functions](../../stdlib/sequences/LowerBound.hf) required zero source edits.
+Both [functions](../../stdlib/word-search/LowerBound.hf) required zero source edits.
 Each has five public clauses to four proof annotations (three invariants
 and one measure), one `in`, one `reads` and one read permission. No mode
 repair, proof argument or explicit proof step was needed. The first
@@ -13646,7 +13646,7 @@ The [library checks](../../tools/tests/test_holdfast_stdlib.py) build
 each [library revision](../../stdlib/README.md#mathematical-models-and-proofs)
 without the example tree and compare module identities with the offline
 reference. Rocq replayed the [guide](../../examples/math-packages/guide/holdfast-package.toml)
-with the importing clients and the [signed and unsigned searches](../../stdlib/sequences/LowerBound.hf).
+with the importing clients and the [signed and unsigned searches](../../stdlib/word-search/LowerBound.hf).
 The [map replay](../tooling/map-replay.md) checks the same roster against
 both library revisions. The [search checks](../../tools/tests/test_holdfast_lower_bound.py)
 retain the overflow, off-by-one and stalled-loop controls.

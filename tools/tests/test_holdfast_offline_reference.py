@@ -104,7 +104,7 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            "missing checked quotient and remainder pair")
     ensure(query("package:finite-maps@v1 ReadOutside") == ["Math.Maps.ReadOutside"],
            "the reference lost the roster's map revision")
-    ensure(query('sig:"(in Span<i64>, i64) -> usize"') == ["LowerBound.LowerBoundI64"],
+    ensure(query('package:word-search@v1 sig:"(in Span<i64>, i64) -> usize"') == ["LowerBound.LowerBoundI64"],
            "missing signed lower bound search")
     ensure(query("sliceindex") == ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"],
            "text search collapsed qualified declarations")

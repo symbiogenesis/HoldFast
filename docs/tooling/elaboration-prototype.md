@@ -1685,7 +1685,7 @@ python tools/run.py holdfast-parser check-assurance . settings.lock --preset saf
 The [range library](../../stdlib/common/Common.hf) supplies
 half-open lengths and offset bounds for [generic slices](../../stdlib/sequences/Order.hf).
 For byte spans, the binary search proof uses the descriptor and its byte
-reader in the same partition theorem as the [word searches](../../stdlib/sequences/LowerBound.hf).
+reader in the same partition theorem as the [word searches](../../stdlib/word-search/LowerBound.hf).
 A forwarding function can use a provider's quantified postconditions and
 the restoration laws for both writable spans while the provider stays opaque.
 Removing the strict prefix leaves the caller unable to prove the first hit.

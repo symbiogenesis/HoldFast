@@ -136,7 +136,7 @@ Proof.
   - rewrite Z.sub_0_r. exact H.
 Qed.
 
-(* The sortedness clause on the [two searches](../../stdlib/sequences/LowerBound.hf)
+(* The sortedness clause on the [two searches](../../stdlib/word-search/LowerBound.hf)
    includes the reflexive case. The signed and unsigned comparisons operate
    on values already interpreted in their respective integer intervals. *)
 Theorem authored_cut a n key :

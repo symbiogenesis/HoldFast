@@ -12,7 +12,8 @@ describes the full release requirements.
 | [helpers](helpers/holdfast-package.toml) | [Math.Values](helpers/Values.hf) transforms and chains optional values and results. [Math.Bounds](helpers/Bounds.hf) checks vector indices and divisors. [Math.Wire](helpers/Wire.hf) reads, writes and swaps 16-bit words. [Math.Text](helpers/Text.hf) checks UTF-8 slices and appends a decimal byte to a bounded builder. |
 | [key-policies](key-policies/holdfast-package.toml) | [Math.Keys](key-policies/Keys.hf) derives equality and bucket selection from the same projection. |
 | [selection](selection/holdfast-package.toml) | [Math.Selection](selection/Selection.hf) gathers vector elements by checked indices and proves that reversing a pair twice restores it. |
-| [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted byte spans. [LowerBound](sequences/LowerBound.hf) finds the first position whose value is at least the key in sorted `i64` and `usize` spans. [PairedSort](sequences/PairedSort.hf) stably sorts up to three key and payload pairs. |
+| [sequences](sequences/holdfast-package.toml) | [Sequences.Order](sequences/Order.hf) models slices. [Sequences.Search](sequences/Search.hf) scans bytes and searches sorted byte spans. [PairedSort](sequences/PairedSort.hf) sorts up to three key and payload pairs and guarantees that equal keys retain their payload order. |
+| [word-search](word-search/holdfast-package.toml) | [LowerBound](word-search/LowerBound.hf) finds the first position whose value is at least the key in sorted `i64` and `usize` spans. The [proofs](../tools/rocq/lower_bound_words.v) cover both word types. |
 | [collections](collections/holdfast-package.toml) | [Collections.Bytes](collections/Bytes.hf) implements bounded vectors, FIFO queues, maps, sets and counting. [Collections.Deque](collections/Deque.hf) extends the FIFO with operations at both ends. [Collections.PriorityQueue](collections/PriorityQueue.hf) pairs byte priorities with byte payloads. [Collections.HashMap](collections/HashMap.hf) stores 32-bit keys and values. |
 | [cuts](cuts/holdfast-package.toml) | [Sequences.Cuts](cuts/README.md) finds both ends of a run of equal bytes and counts matches with at most two binary searches. |
 | [rank](rank/holdfast-package.toml) | [Collections.Rank](rank/README.md) builds a Fenwick tree in place, updates counts, queries ranges and selects an observation by rank. The [median client](../examples/math-packages/quantiles/Quantiles.hf) uses four bytes of storage per bin. |
@@ -98,6 +99,12 @@ Pass that root as the workspace to the package tools. Declare direct
 dependencies and [import](../docs/language/first-release.md#modules-and-packages)
 each module you use. For example, `sequences` depends on `common`. Declare
 both if your code also imports `Math.Common` directly.
+
+To import `LowerBound` for `i64` or `usize` spans, declare `word-search = "v1"`.
+The [native client check](../docs/tooling/tooling-protocols.md#locked-client-isolation)
+compares the C output of every executable module in a package. Keeping
+word searches separate lets byte clients use `sequences` with the current
+byte-span backend.
 
 The [offline reference](../docs/tooling/authoring-tools.md#offline-library-reference)
 indexes the public declarations, proofs and example callers. Search by
