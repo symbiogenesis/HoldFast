@@ -397,10 +397,10 @@ To remove a repeated postcondition from a standalone lemma or theorem,
 ask for a preview by name.
 
 ```console
-python tools/run.py holdfast-parser shorten-proof examples/arithmetic.hf AreaBound
+python tools/run.py holdfast-parser shorten-proof stdlib/arithmetic/Arithmetic.hf AreaBound
 ```
 
-In [AreaBound](../../examples/arithmetic.hf), the sole assertion repeats
+In [AreaBound](../../stdlib/arithmetic/Arithmetic.hf), the sole assertion repeats
 `rows * columns <= maxRows * maxColumns`. The command offers `proof {}`.
 If the assertion ends in `by e;`, it offers `proof by e;` with the same
 expression. Both [concise forms](../language/surface-grammar.md#concise-syntax-refinements)

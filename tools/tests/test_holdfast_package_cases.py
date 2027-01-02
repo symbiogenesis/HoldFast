@@ -398,7 +398,7 @@ def _claim_identity() -> None:
     with temporary_directory(prefix="holdfast-case-claims-") as directory:
         manifest = directory / "arithmetic.toml"
         source = directory / "arithmetic.hf"
-        shutil.copyfile(ROOT / "examples/arithmetic.hf", source)
+        shutil.copyfile(ROOT / "stdlib/arithmetic/Arithmetic.hf", source)
         text = """schema = 1
 [[case]]
 name = "claims"

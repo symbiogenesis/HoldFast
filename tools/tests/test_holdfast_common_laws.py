@@ -59,6 +59,8 @@ def _refusals() -> None:
         refuse("Math.Common")
         provider.write_bytes(laws.replace(b"if (a <= b) b", b"if (a <= b) a", 1))
         refuse("Math.Common")
+        provider.write_bytes(laws.replace(b"requires b <= a", b"", 1))
+        refuse("Math.Common")
         provider.write_bytes(laws)
         for old, new in (
             (b"offset < Common.Length", b"offset <= Common.Length"),

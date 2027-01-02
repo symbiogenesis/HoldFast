@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "arithmetic"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Arithmetic" = "Arithmetic.hf"
+"Induction" = "Induction.hf"
+"NumberTheory" = "NumberTheory.hf"
+
+[dependencies]

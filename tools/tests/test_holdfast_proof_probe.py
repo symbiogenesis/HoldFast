@@ -192,7 +192,7 @@ def _forks() -> None:
                    "fork allowed an implicit self-justification")
             ensure({**response, **results[1]} == probe(source, source.index(b"?step"), "n", executable),
                    "failed recursive call contaminated a sibling")
-        induction = (_ROOT / "examples/induction.hf").read_bytes().replace(b"by Triangle(k)", b"by ?step")
+        induction = (_ROOT / "stdlib/arithmetic/Induction.hf").read_bytes().replace(b"by Triangle(k)", b"by ?step")
         offset = induction.index(b"?step")
         snapshot = capture_goal(induction, offset, executable)
         response = probe_candidates(snapshot, ["Triangle(n)", "Triangle(k)", "Triangle"])

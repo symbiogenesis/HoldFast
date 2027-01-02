@@ -51,7 +51,7 @@ forwards the setting to WSL. For [candidate validation](../../tools/README.md#va
 `--no-cache` also reruns behavioral tests without reusing passing verdicts.
 
 ```console
-python tools/run.py holdfast audit --no-cache examples/arithmetic.hf
+python tools/run.py holdfast audit --no-cache stdlib/arithmetic/Arithmetic.hf
 python tools/run.py holdfast-parser --no-cache check-native-opt
 python tools/run.py validate --candidate --no-cache
 ```

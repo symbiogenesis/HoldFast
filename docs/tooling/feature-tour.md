@@ -86,7 +86,7 @@ calls, [replay a recorded trace](model-checking.md#checking-every-event).
 
 ## Repair a proof
 
-The [triangular sum proof](../../examples/induction.hf) shows that twice
+The [triangular sum proof](../../stdlib/arithmetic/Induction.hf) shows that twice
 the sum from 1 through `n` equals `n * (n + 1)`. Save a copy as
 `out/unresolved.hf` and replace `by Triangle(k)` with `by ?step`.
 This leaves a hole in the calculation.

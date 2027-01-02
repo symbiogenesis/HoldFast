@@ -7269,7 +7269,7 @@ compare checked terms with explicit assignments, check that an index call
 occurs once and exercise all 65,536 byte and mask pairs at `-O0` and `-O2`.
 The [proof controls](../../tools/tests/test_holdfast_proof_syntax.py) compare
 empty declaration proofs with explicit assertions and reject false or
-unresolved goals. All seven [number theory theorems](../../examples/number_theory.hf)
+unresolved goals. All seven [number theory theorems](../../stdlib/arithmetic/NumberTheory.hf)
 replay without axioms or holes. [Tuple pattern checks](../../tools/tests/test_holdfast_mathematical_authoring.py)
 require the final comma across lines and reject it on one line, including
 in nested patterns. Trailing commas preserve tuple arity,
@@ -7710,8 +7710,10 @@ updates. Seven public lemmas and theorems have kernel proofs. The audit
 reports no assumptions. Changing the range endpoint, a boundary value,
 a read index, a guard or a locked dependency causes refusal.
 
-The [arithmetic audit](../../examples/arithmetic.hf) establishes all nine
-declarations with no solver assumptions. The [replay test](../../tools/tests/test_holdfast_proof_certificates.py#_natural_arithmetic)
+The [arithmetic audit](../../stdlib/arithmetic/Arithmetic.hf) established nine
+declarations with no solver assumptions. The equality proof for opposite
+bounds now lives in [Math.Common.Antisymmetric](../../stdlib/common/Common.hf).
+The [replay test](../../tools/tests/test_holdfast_proof_certificates.py#_natural_arithmetic)
 checks the grid bound and both recovered coordinates against independently
 stated propositions. Rocq rejects a zero substituted for a symbolic factor.
 The [independent checker](../extensions/proof-automation-kernel-diversity.md#local-gallina-packages)
@@ -7724,9 +7726,9 @@ checks this library and its changed representation in that fragment.
 
 ## Q25db · Qualify complete proof authorship for the frozen proof inventory
 
-Partial evidence on 2026-12-14. Rocq checked [triangular sums](../../examples/induction.hf)
+Partial evidence on 2026-12-14. Rocq checked [triangular sums](../../stdlib/arithmetic/Induction.hf)
 by induction on a natural measure, [price bounds](../../examples/quantifiers.hf)
-by specializing universal premises and [remainder identities](../../examples/number_theory.hf)
+by specializing universal premises and [remainder identities](../../stdlib/arithmetic/NumberTheory.hf)
 by congruence and polynomial division. The audits reported no added axioms.
 The [divisibility and packing replay](../../tools/tests/test_holdfast_divisibility.py)
 checks six public claims across two locked packages with no assumptions.

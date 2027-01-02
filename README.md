@@ -105,7 +105,7 @@ python tools/run.py holdfast emit examples/constants.hf
 Look for `c_StaticResult` in the output. The compiler squares `Gain` (4)
 at compile time, so the result is 16.
 
-The [arithmetic example](examples/arithmetic.hf) proves that a cell at
+The [arithmetic module](stdlib/arithmetic/Arithmetic.hf) proves that a cell at
 `row * width + column` fits in a grid whenever both coordinates are in
 bounds. It also proves that dividing the offset by the width recovers
 the row and taking the remainder recovers the column. Use
@@ -114,17 +114,17 @@ all valid inputs. For a machine-readable report, use
 [`audit`](docs/tooling/authoring-tools.md#compiler-commands-and-publication).
 
 ```text
-python tools/run.py holdfast verify examples/arithmetic.hf
+python tools/run.py holdfast verify stdlib/arithmetic/Arithmetic.hf
 ```
 
-Try these proofs by replacing `examples/arithmetic.hf` in the verification command.
+Pass any of these files to `holdfast verify` to check another proof.
 
-| To prove | Example |
+| To prove | Source |
 | --- | --- |
-| Splitting a triangular sum at any point gives two smaller sums and a rectangle | [Induction on the sum of two arguments](examples/induction.hf) |
+| Splitting a triangular sum at any point gives two smaller sums and a rectangle | [Induction on the sum of two arguments](stdlib/arithmetic/Induction.hf) |
 | Counting a partial row and all remaining full rows agrees with multiplication and addition | [Induction on two counters](examples/row_walk.hf) |
 | Two items cost at most twice the price limit, given a bound on every valid item | [Guarded universal claims](examples/quantifiers.hf) |
-| Reducing a rolling checksum at each step preserves the final remainder | [Modular arithmetic](examples/number_theory.hf) |
+| Reducing a rolling checksum at each step preserves the final remainder | [Modular arithmetic](stdlib/arithmetic/NumberTheory.hf) |
 
 For an example of reusing a proof across packages, see how the
 [packing client](docs/tooling/elaboration-prototype.md#divisibility-and-packing)
