@@ -736,7 +736,40 @@ a newer checkout. Without the bundle, omit `--portable-bundle` and its
 argument to check only the retained evidence. The [FreeHold scorecard](https://github.com/symbiogenesis/FreeHold/blob/6901213b75c42be3e61d5db8530f79ff9a4cc3e6/tools/vos/holdfast_readiness.py)
 lists the remaining dependencies separately from the local results.
 
-**Prepare a new pilot.**
+#### Coordinating a HoldFast update with FreeHold
+
+Use one frozen HoldFast commit for the review. Keep the handoff record
+beside the evidence so writing it leaves the reviewed commit unchanged.
+
+1. **Agree on the inputs.** Record the full HoldFast candidate ID, the
+   FreeHold review commit, its selected HoldFast pin and the previous full
+   packet replay. Check readiness at the existing pin first. Record any
+   baseline failure separately. Confirm the target profile, compiler, Sail
+   build and private Q35 inputs are available before starting a long build.
+2. **Build once in HoldFast.** Use the [combined bundle](#freehold-supplemental-reports)
+   in a dedicated guest directory. Share its absolute path, the compiler
+   path, the SHA-256 of `bundle.json`, local validation results and any
+   deferred checks. Keep `source/`, `build/` and `evidence/` together.
+   A portable copy supports inspection. Replay also reads the original runs.
+3. **Review in FreeHold.** Compare the source and license changes, package
+   inputs, [interface exports](../docs/tooling/elaboration-prototype.md#checking-a-freehold-export),
+   generated code and proof inventories independently. Record which checks
+   passed and which inputs the readers refused. Matching traces alone cannot
+   approve a changed provider or proof. Recheck the selected pin and target
+   inputs if FreeHold has moved. Give any new HoldFast candidate its own run.
+4. **Let one FreeHold integrator stage the replay.** Follow the
+   [FreeHold procedure](https://github.com/symbiogenesis/FreeHold/blob/4714dcaa137787d5a457d05fac6c497ea07da776/tools/README.md#holdfast-development-clients)
+   for the packet, copy service and Q35 together. Pass only the combined
+   digest among the prepared options. After review and publication, use the
+   returned `prepared_native_sha256` for the native checks. Record the
+   selected revision, readiness verdict and remaining deployment claims.
+
+Agree on who retains each guest directory before cleaning up. Check which
+paths the active receipts and private replay still read. Keep those inputs
+available through later rechecks, including after worktree retirement.
+
+#### Preparing a new pilot
+
 Use the candidate HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
 and the [contained FreeHold compiler](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
 The [FreeHold target settings](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-target.json)
