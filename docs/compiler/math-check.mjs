@@ -14,6 +14,7 @@ const MATH_NAT = mathType("Nat");
 const MATH_BOOL = mathType("bool");
 const MATH_UNIT = mathType("Unit");
 const MATH_SHAPES = new Set(["Nat", "bool", "Unit", "Vec", "Fin", "Option", "Result", "TextBuilder"]);
+const INDEX_POSITION = new Map([["Vec", 1], ["Fin", 0], ["TextBuilder", 0]]);
 const MATH_CASES = new Map([
   ["bool", ["true", "false"]], ["Nat", ["Zero", "Succ"]],
   ["Option", ["Some", "None"]], ["Result", ["Ok", "Err"]],
@@ -32,6 +33,20 @@ function mathFailure(node, message, kind = "type") {
   throw new HoldFastError(kind, node.site.line, node.site.column, message);
 }
 
+export function indexExpression(index) {
+  if (index.kind === "expr_index") return index.expr;
+  if (index.kind === "named_type" && !index.args.length && !["true", "false", "Nat", "bool"].includes(index.name)) {
+    return { kind: "name", name: index.name, site: index.site };
+  }
+  mathFailure(index, "expected a Nat index");
+}
+
+export function checkGenericArity(expr, generics) {
+  if (expr.typeArgs.length && expr.typeArgs.length !== generics.length) {
+    mathFailure(expr, `expected ${generics.length} explicit generic arguments`);
+  }
+}
+
 function bindMathType(env, node, type, writable = false) {
   const name = node.name ?? node.text;
   if (name === "_") return;
@@ -42,12 +57,23 @@ function bindMathType(env, node, type, writable = false) {
 // Keep parser type nodes. A null component is unknown, never an invented value.
 // Proof search, type-level computation and full unification belong to the native checker.
 export class MathChecker {
-  constructor() {
+  constructor(declarations) {
+    // A later declaration must never replace a builtin used by an earlier body.
+    this.moduleNames = new Set();
+    for (const decl of declarations) {
+      if (decl.kind === "impl") continue;
+      for (const item of [decl, ...(decl.cases ?? [])]) {
+        if (this.moduleNames.has(item.name)) mathFailure(item, `duplicate declaration '${item.name}'`, "name");
+        this.moduleNames.add(item.name);
+      }
+    }
     this.records = new Map();
     this.unions = new Map();
     this.unionConstructors = new Map();
     this.callables = new Map();
     this.constantTypes = new Map();
+    this.constants = new Map();
+    this.indices = new WeakMap();
     this.steps = 0;
     this.depth = 0;
     this.compared = new WeakMap();
@@ -66,9 +92,45 @@ export class MathChecker {
     return MATH_SHAPES.has(name) || this.records.has(name) || this.unions.has(name) ? name : null;
   }
 
+  checkIndex(index, env) {
+    if (!index || index.kind === "nat_index") return;
+    const expr = indexExpression(index);
+    this.value(expr, env, MATH_NAT);
+    const value = expr.kind === "name" && !env.has(expr.name) ? this.constants.get(expr.name) : null;
+    this.indices.set(index, mathIndex(typeof value === "bigint" ? value : null));
+  }
+
+  // Resolve names in the declaration's scope. Leave symbolic indices for closed evaluation.
+  checkType(type, env, depth = 0) {
+    if (!type) return;
+    this.step(type, depth);
+    if (type.kind === "fn_type") {
+      const scope = new Map(env);
+      for (const param of type.params) {
+        this.checkType(param.type, scope, depth + 1);
+        if (param.name) scope.set(param.name, { type: param.type });
+      }
+      this.checkType(type.result, scope, depth + 1);
+    } else if (type.kind === "named_type") {
+      const index = INDEX_POSITION.get(type.name);
+      type.args.forEach((arg, i) => {
+        if (i === index) this.checkIndex(arg, env);
+        else this.checkType(arg, env, depth + 1);
+      });
+    } else if (type.kind === "tuple_type") {
+      for (const item of type.items) this.checkType(item, env, depth + 1);
+    } else if (type.kind === "mode_type") this.checkType(type.inner, env, depth + 1);
+  }
+
+  resolvedIndex(type) {
+    return this.indices.has(type) ? this.indices.get(type) : type;
+  }
+
   expect(expected, actual, node, reason, depth = 0) {
     while (expected?.kind === "mode_type") expected = expected.inner;
     while (actual?.kind === "mode_type") actual = actual.inner;
+    expected = this.resolvedIndex(expected);
+    actual = this.resolvedIndex(actual);
     if (!expected || !actual || expected === actual) return;
     this.step(node, depth);
     const left = this.shape(expected);
@@ -98,29 +160,45 @@ export class MathChecker {
     }
   }
 
+  bindParameters(params, env, context = null) {
+    params.forEach((param, i) => {
+      this.checkType(param.type, env);
+      bindMathType(env, param, param.type ?? context?.params?.[i]?.type, writableLoan(param));
+    });
+  }
+
   declaration(decl) {
     this.step(decl);
     const env = new Map();
     for (const generic of decl.generics ?? []) {
-      if (generic.valueType) bindMathType(env, generic, generic.valueType);
+      if (generic.valueType) {
+        this.checkType(generic.valueType, env);
+        bindMathType(env, generic, generic.valueType);
+      }
     }
     if (decl.kind === "constant") {
+      this.checkType(decl.valueType, env);
       this.value(decl.value, env, decl.valueType);
       this.constantTypes.set(decl.name, decl.valueType);
     } else if (decl.kind === "union") {
       this.unions.set(decl.name, decl);
       for (const variant of decl.cases) {
-        this.unionConstructors.set(variant.name, { ...variant, result: mathType(decl.name) });
+        this.bindParameters(variant.fields, new Map(env));
+        this.unionConstructors.set(variant.name, { ...variant, generics: decl.generics, result: mathType(decl.name) });
       }
     } else if (decl.kind === "record") {
       this.records.set(decl.name, decl);
       env.set("this", { type: mathType(decl.name) });
-      for (const field of decl.fields) bindMathType(env, field, field.type);
+      this.bindParameters(decl.fields, env);
       for (const clause of decl.invariants) this.condition(clause.expr, env, "invariant");
-      for (const prop of decl.properties) this.value(prop.expr, env, prop.type);
+      for (const prop of decl.properties) {
+        this.checkType(prop.type, env);
+        this.value(prop.expr, env, prop.type);
+      }
     } else if (decl.contracts) {
+      this.bindParameters(decl.parameters, env);
+      this.checkType(decl.returnType, env);
       if (decl.kind !== "lemma") this.callables.set(decl.name, decl);
-      for (const param of decl.parameters) bindMathType(env, param, param.type, writableLoan(param));
       for (const clause of decl.contracts.requires) this.condition(clause.expr, env, clause.role);
       if (decl.contracts.decreases) this.expression(decl.contracts.decreases, env);
       if (decl.body && !this.block(decl.body, env, decl.returnType)) {
@@ -159,6 +237,7 @@ export class MathChecker {
         this.value(stmt.value, env, result);
         returns = true;
       } else if (stmt.kind === "local") {
+        this.checkType(stmt.annotation, env);
         const actual = this.value(stmt.value, env, stmt.annotation);
         bindMathType(env, { name: stmt.name, site: stmt.nameSite }, stmt.annotation ?? actual, stmt.role === "var");
       } else if (stmt.kind === "let_pattern") {
@@ -221,8 +300,12 @@ export class MathChecker {
   }
 
   constructorType(name, type) {
-    if (this.records.has(name)) return { fields: this.records.get(name).fields, result: mathType(name) };
+    if (this.records.has(name)) {
+      const { fields, generics } = this.records.get(name);
+      return { fields, generics, result: mathType(name) };
+    }
     if (this.unionConstructors.has(name)) return this.unionConstructors.get(name);
+    if (this.moduleNames.has(name)) return null;
     if (name === "Zero" || name === "Succ") {
       return { fields: name === "Zero" ? [] : [{ type: MATH_NAT }], result: MATH_NAT };
     }
@@ -297,7 +380,8 @@ export class MathChecker {
         if (env.has(expr.name)) return env.get(expr.name).type;
         if (this.constantTypes.has(expr.name)) return this.constantTypes.get(expr.name);
         const decl = this.callables.get(expr.name);
-        if (decl) return decl.isProperty ? decl.returnType : { kind: "fn_type", params: decl.parameters, result: decl.returnType };
+        if (decl) return decl.isProperty ? decl.returnType
+          : { kind: "fn_type", params: decl.parameters, result: decl.returnType, generics: decl.generics };
         const ctor = this.constructorType(expr.name);
         if (ctor?.fields.length === 0) return ctor.result;
         mathFailure(expr, `unknown identifier '${expr.name}'`, "name");
@@ -324,7 +408,7 @@ export class MathChecker {
       case "quantifier":
       case "lambda": {
         const scope = new Map(env);
-        expr.params.forEach((param, i) => bindMathType(scope, param, param.type ?? context?.params?.[i]?.type));
+        this.bindParameters(expr.params, scope, context);
         if (expr.kind === "lambda") {
           return { kind: "fn_type", params: expr.params, result: this.value(expr.body, scope, context?.result) };
         }
@@ -430,7 +514,10 @@ export class MathChecker {
       }
       if (name === "Empty" && (receiver.name === "TextBuilder" || receiver.target?.name === "TextBuilder")) {
         arity(0);
-        return mathType("TextBuilder", (receiver.typeArgs ?? typeArgs)[0]);
+        const capacities = receiver.typeArgs ?? typeArgs;
+        if (capacities.length > 1) mathFailure(expr, "TextBuilder.Empty expects 1 capacity argument");
+        this.checkIndex(capacities[0], env);
+        return mathType("TextBuilder", capacities[0]);
       }
       if (name === "Write") {
         arity(1);
@@ -447,24 +534,22 @@ export class MathChecker {
         return builder;
       }
     }
-    let params, result, payloadIndex;
-    const typeParams = new Map();
+    let params, result, payloadIndex, generics;
     if (callee.kind === "name" && !env.has(name)) {
       const ctor = this.constructorType(name, { args: typeArgs });
       const decl = this.callables.get(name);
       if (decl) {
         params = decl.parameters;
         result = decl.returnType;
-        decl.generics.forEach((generic, i) => {
-          if (generic.mode === "type") {
-            typeParams.set(generic.name, typeArgs.length === decl.generics.length ? typeArgs[i] : null);
-          }
-        });
+        generics = decl.generics;
       } else if (ctor) {
         params = ctor.fields;
         result = ctor.result;
+        generics = ctor.generics;
         payloadIndex = ctor.payloadIndex;
         if (payloadIndex !== undefined) result.args = [...typeArgs];
+      } else if (this.moduleNames.has(name)) {
+        mathFailure(callee, `unknown or forward function '${name}'`, "name");
       } else if (name === "VNil") {
         arity(0);
         return mathType("Vec", typeArgs[0], mathIndex(0n));
@@ -472,12 +557,14 @@ export class MathChecker {
         arity(2);
         const head = argument(0);
         const tail = argument(1, mathType("Vec", head));
-        const length = tail?.args?.[1]?.value;
+        const length = this.resolvedIndex(tail?.args?.[1])?.value;
         return mathType("Vec", head, mathIndex(length == null ? null : length + 1n));
       } else if (name === "FZero" || name === "FSucc") {
         arity(name === "FZero" ? 0 : 1);
         if (name === "FZero" && typeArgs.length !== 1) mathFailure(expr, "FZero<n>() expects 1 index argument");
-        const bound = name === "FZero" ? typeArgs[0].value : argument(0, mathType("Fin"))?.args?.[0]?.value;
+        if (name === "FZero") this.checkIndex(typeArgs[0], env);
+        const index = name === "FZero" ? typeArgs[0] : argument(0, mathType("Fin"))?.args?.[0];
+        const bound = this.resolvedIndex(index)?.value;
         return mathType("Fin", mathIndex(bound == null ? null : bound + 1n));
       } else if (name === "At") {
         arity(2);
@@ -498,8 +585,33 @@ export class MathChecker {
       if (this.shape(fn) && fn.kind !== "fn_type") mathFailure(callee, "expected a callable value");
       params = fn?.params;
       result = fn?.result;
+      generics = fn?.generics;
     }
     if (params) arity(params.length);
+    const typeParams = new Map();
+    const indices = new Map();
+    if (generics) {
+      checkGenericArity(expr, generics);
+      generics.forEach((generic, i) => {
+        const arg = typeArgs[i];
+        if (generic.mode === "type") {
+          this.checkType(arg, env);
+          typeParams.set(generic.name, arg ?? null);
+        } else if (arg && generic.valueType?.name === "Nat") {
+          this.checkIndex(arg, env);
+          indices.set(generic.name, arg);
+        }
+      });
+    }
+    // Substitute direct parameters only. Computed indices still need closed evaluation.
+    const instantiate = type => {
+      const pos = INDEX_POSITION.get(type?.name);
+      const index = indices.get(type?.args?.[pos]?.name);
+      if (!index) return typeParams.get(type?.name) ?? type;
+      const components = [...type.args];
+      components[pos] = index;
+      return mathType(type.name, ...components);
+    };
     let named = false;
     args.forEach((arg, i) => {
       const param = params?.[i];
@@ -512,13 +624,12 @@ export class MathChecker {
       if (param && writableLoan(param)) {
         mathFailure(arg, "calls with ref or out arguments require the native compiler", "unsupported");
       }
-      // Only substitute direct type parameters. Dependent arguments stay unknown.
       const type = param?.type;
-      const actual = argument(i, typeParams.get(type?.name) ?? type);
+      const actual = argument(i, instantiate(type));
       if (typeParams.has(type?.name) && !typeParams.get(type.name)) typeParams.set(type.name, actual);
       if (payloadIndex !== undefined) result.args[payloadIndex] ??= actual;
     });
-    return typeParams.get(result?.name) ?? result;
+    return instantiate(result);
   }
 
   consoleExpression(expr) {
