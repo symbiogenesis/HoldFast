@@ -32,6 +32,8 @@ def _compile(source: bytes, *, trace: compiler_trace.Recorder | None = None) -> 
             with trace.span("elaborate-and-emit"):
                 pass
             trace.counter("gallina_bytes", 6)
+        # The fixture's synthetic elapsed times exclude the real recorder's bookkeeping.
+        trace.overhead = 0
     return Translation("Timed", "output")
 
 
@@ -108,6 +110,11 @@ def _report_integrity() -> None:
                          ("first", "plain")):
         changed = copy.deepcopy(report)
         cast("list[benchmark.Object]", changed["pairs"])[0][field] = value
+        _bind(changed)
+        _refuses(changed)
+    for field in ("plain_ns", "traced_ns", "recording_overhead_ns"):
+        changed = copy.deepcopy(report)
+        del cast("list[benchmark.Object]", changed["pairs"])[0][field]
         _bind(changed)
         _refuses(changed)
     changed = copy.deepcopy(report)
@@ -195,9 +202,21 @@ def _overhead_budget() -> None:
     boundary = comparison(3000, 3001)
     benchmark.validate(boundary, SOURCE, PRODUCER, max_overhead_ppm=334)
     benchmark.validate(comparison(4, 5), SOURCE, PRODUCER, max_overhead_ppm=250_000)
-    benchmark.validate(comparison(2, 1), SOURCE, PRODUCER, max_overhead_ppm=0)
+    faster = comparison(2, 1)
+    pair = cast("list[benchmark.Object]", faster["pairs"])[0]
+    pair["recording_overhead_ns"] = 1
+    _bind(faster)
+    benchmark.validate(faster, SOURCE, PRODUCER, max_overhead_ppm=0)
+    pair["recording_overhead_ns"] = 2
+    _bind(faster)
+    _refuses(faster)
+    # After the warmup the first measured pair runs traced first.
+    remaining = (2, 1, 1, 2) * 3
     for report, limit, message in (
-            (boundary, 333, "exceeds"), (comparison(0, 0), 100, "baseline"),
+            (boundary, 333, "exceeds"), (comparison(0, 0), 100, "positive"),
+            (comparison(2, 0), 0, "positive"), (_fixture((2, 1, 1, 0) + remaining), 0, "positive"),
+            (_fixture((2, 1, 0, 2) + remaining), 0, "positive"),
+            (faster, 0, "bookkeeping"),
             (_fixture(), 100, "seven"), (boundary, -1, "invalid")):
         with raises(ValueError, msg="accepted an out-of-budget or unqualified timing comparison") as raised:
             benchmark.validate(report, SOURCE, PRODUCER, max_overhead_ppm=limit)
