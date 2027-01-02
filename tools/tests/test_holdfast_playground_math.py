@@ -987,6 +987,20 @@ for (const [template, expected] of [
   }
 }
 
+const writeSource = [
+  "module Formatting; public bool Check() {",
+  "    var TextBuilder<4> original = TextBuilder.Empty();",
+  '    let copy = original.Write($"xyz");',
+  '    if (true) { original.Write($"é"); }',
+  '    let overflow = original.Write($"xyz");',
+  "    return original.Fits && original.Written == 2 && copy.Written == 3 && !overflow.Fits && overflow.Written == 2;",
+  "}",
+].join("\n");
+const writes = await mod.browserApi("/api/evaluate", { source: writeSource, expression: "Check()", valueType: "bool" });
+if (!writes.ok || writes.value !== "true") {
+  throw new Error(`Browser confused a builder value with an in-place write: ${JSON.stringify(writes)}`);
+}
+
 const unchecked = await mod.browserApi("/api/compile", {
   source: "module Claims; public lemma EveryNatIsZero(Nat n) ensures n == 0 proof { assert n == 0; }",
 });

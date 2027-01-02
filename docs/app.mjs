@@ -6181,6 +6181,16 @@ function readLocal(env, name) {
   return local?.__kind === "binding" ? local.value : local;
 }
 
+function writeLocal(env, name, value, site) {
+  const binding = env.get(name);
+  if (binding?.__kind === "binding") {
+    if (!binding.mutable) throw new HoldFastError("type", site.line, site.column, `immutable binding '${name}'`);
+    binding.value = value;
+  } else {
+    env.set(name, value);
+  }
+}
+
 class MathElaborator {
   constructor(parsedModule) {
     this.module = parsedModule;
@@ -6490,19 +6500,19 @@ class MathElaborator {
         if (!localEnv.has(name)) {
           throw new HoldFastError("name", stmt.site.line, stmt.site.column, `unknown variable '${name}'`);
         }
-        const binding = localEnv.get(name);
-        if (binding?.__kind === "binding" && !binding.mutable) {
-          throw new HoldFastError("type", stmt.site.line, stmt.site.column, `immutable binding '${name}'`);
-        }
         const value = this.evalExpr(stmt.op === "=" ? stmt.value : {
           kind: "binary", op: stmt.op[0], left: stmt.target, right: stmt.value, site: stmt.site,
         }, localEnv);
-        if (binding?.__kind === "binding") binding.value = value;
-        else localEnv.set(name, value);
+        writeLocal(localEnv, name, value, stmt.site);
         continue;
       }
       if (stmt.kind === "expr_stmt") {
-        this.evalExpr(stmt.expr, localEnv);
+        const value = this.evalExpr(stmt.expr, localEnv);
+        const callee = stmt.expr.callee;
+        if (value?.__kind === "builder" && callee?.member === "Write" &&
+            callee.object.kind === "name" && localEnv.has(callee.object.name)) {
+          writeLocal(localEnv, callee.object.name, value, stmt.site);
+        }
       }
     }
     return { returned: false, value: { __kind: "unit" } };
@@ -6954,16 +6964,12 @@ class MathElaborator {
         const capacity = builder.capacity ?? 36n;
         const totalWritten = builder.written + addedBytes;
         const fits = builder.ok && totalWritten <= capacity;
-        const updatedBuilder = {
+        return {
           __kind: "builder",
           capacity,
           written: fits ? totalWritten : builder.written,
           ok: fits,
         };
-        if (expr.callee.object.kind === "name" && env.has(expr.callee.object.name)) {
-          env.set(expr.callee.object.name, updatedBuilder);
-        }
-        return updatedBuilder;
       }
     }
 
