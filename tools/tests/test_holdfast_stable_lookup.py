@@ -9,13 +9,12 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from tests.test_holdfast_settings_lookup import _workspace
+from tests.test_holdfast_settings_lookup import _SORT, _workspace
 from toolchain import host_link, packages, stable_lookup, stable_lookup_native, sync_lowering
 from toolchain.ast import HoldFastError
 from toolchain.hashing import file_sha256
 from toolchain.package_navigation import Navigation
 
-_SORT = Path("settings/v2/PairedSort.hf")
 _LOOKUP = Path("settings/v2/Lookup.hf")
 _CLIENT = Path("settings-caller/Resolve.hf")
 
@@ -38,6 +37,8 @@ def _composition() -> None:
         "lookup_cut_backed_hit", "lookup_cut_backed_miss",
     ], "missing public lookup proof")
     providers = cast("dict[str, dict[str, object]]", evidence["providers"])
+    ensure(providers["Left"]["sort_sha256"] == file_sha256(TOOLS.parent / "stdlib" / _SORT),
+           "baseline provider did not use the library sort")
     links = cast("dict[str, object]", evidence["host_links"])
     ensure(links["endpoint"] == "host-native-development", "unexpected native endpoint")
     ensure(set(cast("dict[str, str]", links["refusals"])) == {"wrong_abi", "redirected_call", "stale_image"},
@@ -48,7 +49,7 @@ def _composition() -> None:
     before, after = (cast("dict[str, dict[str, str]]", link["objects"]) for link in (left, right))
     for module in ("Client.Resolve", "Sequences.Search", "Settings.Lookup"):
         ensure(before[module] == after[module], f"{module} changed across the two links")
-    ensure(before["Settings.PairedSort"]["object_sha256"] != after["Settings.PairedSort"]["object_sha256"],
+    ensure(before["PairedSort"]["object_sha256"] != after["PairedSort"]["object_sha256"],
            "expected two different network objects")
     for link in (left, right):
         calls = cast("dict[str, dict[str, list[int]]]", link["linked_call_destinations"])
@@ -113,7 +114,7 @@ def _represented_controls() -> None:
         ensure("incomplete settings call graph" in str(unresolved.exception),
                f"missing declaration binding went unreported: {unresolved.exception}")
         changed = dict(closure.sources)
-        changed["Settings.PairedSort"] += b"\n"
+        changed["PairedSort"] += b"\n"
         with raises(ValueError) as stale:
             stable_lookup_native.lower(changed, modules, nav)
         ensure("stale settings module" in str(stale.exception), str(stale.exception))
@@ -206,8 +207,10 @@ def _controls() -> None:
         refuse(sort, b"Span.StablePairs")
         sort.write_bytes(model)
 
+        order = b"ensures result ==> (forall (usize i, usize j)"
         for path, clause, target in (
             (_SORT, b"Span.StablePairs", b"Span.StablePairs"),
+            (_SORT, order, order),
             (Path("sequences/Search.hf"), b"i < result => keys[i] < key", b"i < result => keys[i] < query"),
         ):
             provider = workspace / path

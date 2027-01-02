@@ -76,7 +76,7 @@ def qualify(root: Path) -> dict[str, object]:
         for package in ("settings/v2", "settings-caller"):
             shutil.copytree(root / "examples/math-packages" / package, workspace / package)
         lock = Path(directory) / "client.lock"
-        sort = workspace / "settings/v2/PairedSort.hf"
+        sort = workspace / "sequences/PairedSort.hf"
         fixed = (workspace / "settings-caller/Resolve.hf").read_bytes()
         trial = stable_lookup_link.Trial(Path(directory), fixtures, driver)
         for variant in ("Left", "Right"):
@@ -106,9 +106,9 @@ def qualify(root: Path) -> dict[str, object]:
             evidence[variant] = {
                 "lock_sha256": sha256_bytes(raw),
                 "instance": closure.scopes["Settings.Lookup"].instance,
-                "sort_sha256": sha256_bytes(closure.sources["Settings.PairedSort"]),
+                "sort_sha256": sha256_bytes(closure.sources["PairedSort"]),
                 "provider_proofs": {name: sha256_bytes(modules[name].gallina.encode())
-                                    for name in ("Settings.PairedSort", "Settings.Lookup", "Sequences.Search")},
+                                    for name in ("PairedSort", "Settings.Lookup", "Sequences.Search")},
                 "binding_sha256": sha256_bytes(binding),
                 "runtime": stable_lookup_native.replay(fixtures, lowered, driver),
                 "link": trial.link(lowered, variant),

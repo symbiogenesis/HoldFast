@@ -6,7 +6,6 @@ target = "rocq-gallina"
 inputs = []
 
 [modules]
-"Settings.PairedSort" = "PairedSort.hf"
 "Settings.Lookup" = "Lookup.hf"
 
 [dependencies]

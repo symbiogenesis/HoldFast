@@ -13,7 +13,7 @@ from toolchain.sync_lowering import LoweredModule
 
 _CLIENT = "Client.Resolve"
 _LOOKUP = "Settings.Lookup"
-_SORT = "Settings.PairedSort"
+_SORT = "PairedSort"
 _EXPORTS = {_CLIENT: (), _LOOKUP: ("Prepare", "Locate"), _SORT: ("Sort",), "Sequences.Search": ("LowerBound",)}
 _CALLS = {_CLIENT: {"LookupCut": ["Prepare", "Locate"]}, _LOOKUP: {"Prepare": ["Sort"], "Locate": ["LowerBound"]}}
 

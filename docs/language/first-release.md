@@ -589,18 +589,21 @@ the guarantees of [`Sort`](#bounded-paired-sort) for both outcomes.
 - On refusal, the caller recovers both spans unchanged and gains no
   sortedness guarantee.
 
-The [provider proof](../../tools/tests/fixtures/settings_provider.v)
-connects both generated v1 comparison networks to the stable pair model.
+Both settings versions import [`Sort`](../../stdlib/sequences/PairedSort.hf).
+On success it guarantees both key order and stability. The
+[v1 wrapper](../../examples/math-packages/settings/Lookup.hf) exports only
+the length test through `Prepare`. The
+[provider proof](../../tools/tests/fixtures/settings_provider.v)
+connects both generated comparison networks to the stable pair model.
 The [caller](../../tools/tests/fixtures/settings_client.v) keeps preparation
 and lookup opaque. It derives the order premise from preparation and
 uses the strict prefix and lower bound to justify inspecting only the
 cut. The [replay](../../tools/tests/test_holdfast_settings_contract.py)
-checks both locks with the same caller. These additional laws are
-Rocq theorems outside the v1 HoldFast interface.
+checks both locks with the same caller. In v1 the caller needs additional
+Rocq theorems to establish the guarantees of `Prepare`.
 
 In [settings v2](../../examples/math-packages/settings/v2/Lookup.hf),
-[`Sort`](../../examples/math-packages/settings/v2/PairedSort.hf) and
-`Prepare` publish both success laws. For readable byte spans,
+`Prepare` forwards the full contract of `Sort`. For readable byte spans,
 `Span.StablePairs(old(keys), old(values), keys, values)` states that all
 four lengths agree and that filtering the paired rows by any key gives
 the same sequence before and after the call. This predicate is erased.

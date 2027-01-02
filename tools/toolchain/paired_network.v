@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-(* Replay [adjacent exchanges](../../examples/math-packages/settings/v2/PairedSort.hf)
+(* Replay [adjacent exchanges](../../stdlib/sequences/PairedSort.hf)
    on the [stable row model](../rocq/paired_sort.v). The result and both post-states
    of the generated sort must convert to these projections in the kernel. *)
 From Stdlib Require Import ZArith Bool.Bool.
