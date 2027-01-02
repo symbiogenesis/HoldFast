@@ -23,14 +23,22 @@ struct Trial {
 
 static struct Trial trials[CALLS_PER_BATCH];
 
+static int same_span(Span a, Span b) {
+    return a.cursor == b.cursor && a.base == b.base && a.length == b.length &&
+           a.tag == b.tag && a.perm_read == b.perm_read && a.perm_write == b.perm_write;
+}
+
+#ifndef TRACK_STORES
 static int64_t monotonic_ns(void) {
     struct timespec stamp;
     if (clock_gettime(CLOCK_MONOTONIC, &stamp)) return -1;
     return stamp.tv_sec * INT64_C(1000000000) + stamp.tv_nsec;
 }
+#endif
 
 static int run_batch(int scenario, int is_warmup) {
     Span keys = {0, 0, 3, 1, 1, 1}, word = {3, 3, 1, 1, 1, 0};
+    const Span initial_keys = keys, initial_word = word;
     const WordTable full = {3, {0, 2, 1}, {2, 1, 1}};
     const WordTable empty = {0};
     for (int i = 0; i < CALLS_PER_BATCH; ++i) {
@@ -40,14 +48,18 @@ static int run_batch(int scenario, int is_warmup) {
     }
 #ifdef TRACK_STORES
     copied = 0;
-#endif
+#else
     int64_t start_ns = monotonic_ns();
+#endif
     for (int i = 0; i < CALLS_PER_BATCH; ++i) {
         struct Trial *trial = &trials[i];
         trial->result = count_word(trial->bytes, &trial->table, &keys, &word);
     }
+#ifndef TRACK_STORES
     int64_t end_ns = monotonic_ns();
-    if (start_ns < 0 || end_ns < start_ns) return 1;
+    if (start_ns < 0 || end_ns <= start_ns) return 1;
+#endif
+    if (!same_span(keys, initial_keys) || !same_span(word, initial_word)) return 5;
     for (int i = 0; i < CALLS_PER_BATCH; ++i) {
         struct Trial *trial = &trials[i];
         WordTable updated = trial->table;
