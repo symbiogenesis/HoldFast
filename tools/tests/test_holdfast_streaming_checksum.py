@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, parser, rocq_cache, solver_ledger, sync_lowering
+from toolchain import elaborate, parser, rocq_cache, solver_ledger, streaming_schedule, sync_lowering
 
 INDEPENDENT_CASES = True
 
@@ -41,7 +41,7 @@ def _check_partition_theorem() -> None:
 
 def _check_erasure_and_native_partitions() -> None:
     root = TOOLS.parent
-    source = (root / "examples" / "streaming_checksum.hf").read_bytes()
+    source = (root / streaming_schedule.SOURCE).read_bytes()
     proof_only = b"assert AcceptedBytes(Seq.Empty<byte>(), in chunk) == chunk.Model;"
     ensure(source.count(proof_only) == 1, "expected one proof-only use of the accepted-byte model")
     changed_proof = source.replace(proof_only, b"assert chunk.Model == chunk.Model;")

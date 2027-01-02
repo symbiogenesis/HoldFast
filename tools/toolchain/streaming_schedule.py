@@ -17,8 +17,8 @@ from toolchain import elaborate, host_link, parser, rocq_cache, solver_ledger, s
 from toolchain.hashing import sha256_bytes
 
 # Freeze all four helper bodies and their contracts for this development workload.
-SOURCE = "examples/streaming_checksum.hf"
-_SUBJECT = "f633a208566cc1cd93bf63fcfc9daf7a03e68d8886976fab73a4debaaa7c1483"
+SOURCE = "stdlib/checksum/StreamingChecksum.hf"
+_SUBJECT = "6f2155319925386938389b659b8bfd49ab4a1bc6f1c701ae1049032abaff3d59"
 _COMMON_FLAGS = ("-pthread", "-Wall", "-Wextra", "-Werror")
 _FLAGS = ("-std=c11", *_COMMON_FLAGS)
 _PEER_FLAGS = ("-std=c++17", *_COMMON_FLAGS)

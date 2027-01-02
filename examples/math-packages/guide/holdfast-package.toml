@@ -10,6 +10,7 @@ inputs = ["catalog.toml"]
 
 [dependencies]
 arithmetic = "v1"
+checksum = "v1"
 connections = "v1"
 containers = "v1"
 cursor = "v1"

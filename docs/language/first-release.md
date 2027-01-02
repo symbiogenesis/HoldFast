@@ -686,7 +686,7 @@ contracts. Represented operations require evidence for traversal counts,
 access authority and representation costs; a short mathematical proof does
 not establish a fused pass or in-place update.
 
-The [streaming checksum example](../../examples/streaming_checksum.hf) models
+The [streaming checksum library](../../stdlib/checksum/StreamingChecksum.hf) models
 the accepted bytes as the ordered concatenation of each borrowed chunk's
 `Model`. The [Rocq model](../../tools/rocq/streaming_checksum.v) proves that
 feeding any partition, including empty chunks, gives the same checksum as
@@ -722,7 +722,7 @@ oracle on a bounded corpus. The model proofs cover arbitrary input lengths.
 Run `python tools/run.py holdfast-parser check-streaming-scan` on Windows
 or use `python3` on Linux. The [generator](../../tools/toolchain/streaming_schedule.py#schedule)
 accepts up to 256 chunks totaling at most 16 MiB and one to eight workers
-including the calling thread. The command freezes the example's source
+including the calling thread. The command freezes the library module's source
 bytes, checks the declarations and lowers the same helpers used above.
 It passes the byte ranges and worker intervals to both the Rocq checker
 and the [C11 driver](../../tools/toolchain/streaming_schedule.c).

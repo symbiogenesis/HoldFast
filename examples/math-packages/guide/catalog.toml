@@ -72,6 +72,7 @@
 ]
 "Graph.Connections" = ["Via", "Counts", "Transfers", "Ordered"]
 "Stream.Digest" = ["Step", "Update", "EmptyUpdate", "PreserveHistory", "OrderedSample"]
+"StreamingChecksum" = ["AcceptedBytes", "Update", "Summarize", "Advance", "Compose"]
 "Math.Maps" = [
     "Map", "Repeat", "Read", "Fill", "Set", "SizePreserved", "ReadInside", "ReadOutside", "ReadSet", "ReadOther",
 ]
@@ -147,6 +148,7 @@
 "Graph.Connections.Via" = ["Graph.Connections.Counts", "Graph.Connections.Transfers"]
 "Math.Chunks.Fold" = ["Math.Chunks.Resume", "Math.Chunks.Partition"]
 "Stream.Digest.Update" = ["Stream.Digest.EmptyUpdate", "Stream.Digest.PreserveHistory", "Stream.Digest.OrderedSample"]
+"StreamingChecksum.AcceptedBytes" = ["Stream.Digest.PreserveHistory"]
 "Math.Maps.Fill" = ["Math.Maps.SizePreserved", "Math.Maps.ReadInside", "Math.Maps.ReadOutside"]
 "Math.Maps.Set" = ["Math.Maps.ReadSet", "Math.Maps.ReadOther"]
 "Roster.Shifts.AssignDay" = ["Roster.Shifts.OtherShiftsUnchanged", "Roster.Shifts.ShiftBoundaries"]
@@ -246,6 +248,9 @@
 "Math.Chunks.Resume" = ["Math.Chunks.Append", "Stream.Digest.PreserveHistory"]
 "Math.Chunks.Partition" = ["Math.Chunks.Flatten", "Stream.Digest.PreserveHistory"]
 "Stream.Digest.Update" = ["Stream.Digest.Step", "Math.Chunks.Fold"]
+"StreamingChecksum.Update" = ["StreamingChecksum.AcceptedBytes", "StreamingChecksum.Summarize", "Stream.Digest.Update"]
+"StreamingChecksum.Summarize" = ["StreamingChecksum.Advance", "StreamingChecksum.Compose"]
+"StreamingChecksum.Compose" = ["StreamingChecksum.Advance"]
 "Math.Maps.Map" = ["Math.Maps.Repeat", "Math.Maps.Read", "Math.Maps.Fill", "Math.Maps.Set"]
 "Math.Maps.Fill" = ["Roster.Shifts.AssignDay"]
 "Math.Maps.ReadOutside" = ["Roster.Shifts.OtherShiftsUnchanged"]
