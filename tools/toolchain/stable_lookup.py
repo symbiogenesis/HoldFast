@@ -18,7 +18,7 @@ from toolchain import (
 from toolchain.elaborate_pairs import pair_prelude
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
-from toolchain.lookup_feedback import other_network
+from toolchain.lookup_lesson import other_network
 from toolchain.package_navigation import Navigation
 
 _PROOFS = ("lookup_cut_status", "lookup_cut_hit", "lookup_cut_miss", "lookup_cut_refusal",

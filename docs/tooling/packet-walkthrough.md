@@ -12,7 +12,7 @@ or in WSL. The tool checks the source and contracts, then uses `cc` to
 compile and run the generated C11. For each edit, start from a fresh copy
 of the validator and add `--source PATH` to the command.
 
-With the [offline starter](../../examples/lookup.md#install-the-starter),
+With the [offline starter](../../examples/lookup/README.md#install-the-starter),
 run from the installation directory. Replace `python tools/run.py holdfast-parser`
 with `python -I tools/starter.py` in each example. Keep the installed
 validator intact and use `--source` for edits.

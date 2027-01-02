@@ -11,10 +11,11 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
+import starter
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
-from toolchain import lookup_feedback as lesson
+from toolchain import lookup_lesson as lesson
 from toolchain import offline_reference as reference
-from toolchain import package_cases, packages
+from toolchain import packages, testing
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import file_sha256
@@ -127,13 +128,19 @@ def _build() -> None:
         ensure(result["kernel_replayed"] is False and result["endpoint"] == "diagnostic-only"
                and Path(result["page"]) == output / reference.PAGE
                and Path(result["search"]) == output / reference.SEARCH, "incorrect publication report")
-        for path in (*reference.FILES, "examples/lookup.md", "examples/lookup.c", "lookup.cases.toml",
+        for path in (*reference.FILES, starter.GUIDE, "examples/lookup/lookup.c", "holdfast.tests.toml",
                      "stdlib/math/finite-maps/Maps.hf", "stdlib/math/finite-maps/v2/Maps.hf"):
             ensure((output / path).is_file(), f"missing reference file: {path}")
         ensure(not (output / "examples/math-packages/bindings").exists(), "copied unrelated package")
         ensure((output / packages.WORKSPACE_MANIFEST).read_bytes() == (ROOT / packages.WORKSPACE_MANIFEST).read_bytes(),
                "missing or altered package roots")
         page = (output / reference.PAGE).read_text(encoding="utf-8")
+        ensure(f'href="../{starter.GUIDE}"' in page and not (output / starter.TEMPLATE).exists(),
+               "starter guide link or suite layout changed")
+        report = testing.run(ROOT, output, testing.Options(list_only=True))
+        ensure(report["target_sha256"] == file_sha256(ROOT / starter.TEMPLATE)
+               and [row["name"] for row in lesson.cases(report)] == list(lesson.CASES),
+               "the standalone reference did not publish the lesson suite")
         _search(output, page, re.findall(r'<article id="([^"]+)">', page))
         with raises(ValueError):
             reference.build(ROOT, output, replay_rocq=False)
@@ -248,22 +255,22 @@ def _reference() -> None:
 
 def _starter() -> None:
     with temporary_directory() as base:
-        lesson._stage(ROOT, base)
-        lock = base / reference.STARTER_LOCK
-        manifest = base / lesson.MANIFEST
+        lesson.stage(ROOT, base)
+        lock = base / lesson.LOCK
         packages.lock_package(ROOT, base, "settings", "v1", lock)
-        report = package_cases.run_manifest(ROOT, manifest)
-        native, proof = cast("list[dict[str, object]]", report["cases"])
+        report = testing.run(ROOT, base, testing.Options())
+        ensure(report["passed"] == 2, str(report))
+        native, proof = lesson.cases(report)
         ensure(native["endpoint"] == "native-c11-observation"
                and "First 8 at index 1" in str(native["observations"]), "wrong native lookup")
         ensure(proof["endpoint"] == "source-verified" and not proof["kernel_assumptions"]
+               and set(cast("dict[str, str]", proof["claim_sha256"])) == {"Settings.Lookup.FirstMatch", "Settings.Lookup.Locate"}
                and proof["lock_sha256"] == file_sha256(lock), "lookup proof lost its lock or gained assumptions")
         provider = base / lesson.SEARCH
         original = provider.read_bytes()
         provider.write_bytes(original.replace(b"LowerBound", b"NewCut"))
-        with raises(ValueError) as stale:
-            package_cases.run_manifest(ROOT, manifest, names=("lookup-proof",))
-        ensure("stale package lock" in str(stale.exception), str(stale.exception))
+        stale, = lesson.cases(testing.run(ROOT, base, testing.Options(kinds=("proof",)), verify=True))
+        ensure(stale["status"] == "failed" and "stale package lock" in str(stale["detail"]), str(stale))
         edited = base / "edited.lock.json"
         packages.lock_package(ROOT, base, "settings", "v1", edited)
         with raises(HoldFastError) as broken:
@@ -277,10 +284,8 @@ def _starter() -> None:
             fresh = recovered / "lesson"
             shutil.copytree(base, fresh)
             (fresh / provider.relative_to(base)).write_bytes(original)
-            rerun = package_cases.run_manifest(ROOT, fresh / manifest.name)
-            test, replay = cast("list[dict[str, object]]", rerun["cases"])
-            ensure(proof == replay and test["source_sha256"] == native["source_sha256"]
-                   and test["observations"] == native["observations"], "recovered example differs")
+            rerun = testing.run(ROOT, fresh, testing.Options())
+            ensure(lesson.cases(rerun) == [native, proof], "recovered example differs")
 
 
 def cases() -> list[Case]:

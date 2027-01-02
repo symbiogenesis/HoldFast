@@ -8,7 +8,7 @@ from pathlib import Path
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_settings_lookup import _SORT, _workspace
 from toolchain import packages, rocq_cache
-from toolchain.lookup_feedback import other_network
+from toolchain.lookup_lesson import other_network
 
 
 def _binding(gallina: str) -> bytes:

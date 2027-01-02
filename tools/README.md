@@ -106,7 +106,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | --- | --- | --- |
 | `python tools/run.py holdfast-parser lock-package WORKSPACE NAME REVISION --output LOCK` | guest | Resolve and bind the explicit local dependency closure for the [mathematical batch target](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages) |
 | `python tools/run.py holdfast-parser check-freehold-interfaces WORKSPACE LOCK` | guest | Replay the [FreeHold interface comparison](../docs/tooling/elaboration-prototype.md#checking-a-freehold-export) against a standalone `freehold@v1` lock |
-| `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins] [--explain]` | guest | Elaborate the locked graph, publish a Gallina bundle, report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) or [locate an unproved requirement](../examples/lookup.md) |
+| `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins] [--explain]` | guest | Elaborate the locked graph, publish a Gallina bundle, report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) or [locate an unproved requirement](../examples/lookup/README.md) |
 | `python tools/run.py holdfast-parser analyze-package-facts WORKSPACE LOCK MODULE ENTRY [--human] [--against WORKSPACE LOCK] [--max-work N]` | guest | Trace [reachable imports](../docs/tooling/tooling-protocols.md#reachable-imports-from-a-locked-definition) through local helpers. Use `--human` for a tree and `--against` to see which imports changed. |
 | `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--semantic] [--human]` | guest | Compare [public contracts](../docs/language/first-release.md#public-api-evolution) and optionally replay both directions in Rocq or render a plain-text summary |
 | `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete\|--policy FILE] [--replay-rocq [--show MODULE.NAME]\|--verify-report FILE]` | guest | Check [root grants](../docs/extensions/assurance-profiles.md#root-approval-for-foreign-dependencies) and publish or cold-verify the locked [proof inventory](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) |
@@ -562,7 +562,7 @@ The page works offline without Node.js.
 
 To use the [starter](starter.py), retain the producer's `installer_sha256`
 and `manifest_sha256` from the full qualification report and follow the
-[installation guide](../examples/lookup.md#install-the-starter).
+[installation guide](../examples/lookup/README.md#install-the-starter).
 The installer copies only listed artifacts to a new directory. It refuses
 diagnostic builds. `verify` compares the installation with its saved manifest.
 Keep the installer, manifest digests, host and native caches trusted as
@@ -572,8 +572,16 @@ The manifest alone cannot authenticate its own producer.
 With the installation as the working directory, run
 `python -I tools/starter.py packet-example "56 02 6B 01 11 22"` for the
 successful [packet walkthrough](../docs/tooling/packet-walkthrough.md).
-The starter also provides `new`, `lock-package`, `build-package`,
-`test-package` and a stdio `lsp WORKSPACE LOCK` command for the
+Run `python -I tools/starter.py new lesson` to create a project from the
+manifest's `starter_sources` and the generated settings lock. The producer
+selects the caller's declared inputs and dependencies with the
+[package resolver](toolchain/packages.py#resolve). The starter copies
+the [suite template](../examples/lookup/holdfast.tests.template.toml)
+to `lesson/holdfast.tests.toml`. Use `python -I tools/starter.py holdfast test lesson`
+for the suite or `python -I tools/starter.py holdfast verify lesson` for the proof.
+Both use the [standard runner](../docs/tooling/testing.md).
+The starter also provides `lock-package`, `build-package` and a stdio
+`lsp WORKSPACE LOCK` command for the
 [locked lesson](../docs/tooling/lsp-prototype.md#diagnosing-a-failed-call-across-packages).
 Run the editor in Linux or WSL so its file URIs match the native workspace.
 The [automated rehearsal](toolchain/starter_replay.py) times the installed
@@ -2397,7 +2405,7 @@ parser inspect the guest runtime cache directly.
 Use the [browser tutorial](https://symbiogenesis.github.io/HoldFast/getting-started/)
 to try HoldFast without a local toolchain. If you have a verified offline
 bundle and its matching native tools and caches, follow the
-[starter installation guide](../examples/lookup.md#install-the-starter).
+[starter installation guide](../examples/lookup/README.md#install-the-starter).
 
 For a checkout, use the exact Python and uv releases in the
 [tool manifest](pyproject.toml) and keep Git on PATH. The

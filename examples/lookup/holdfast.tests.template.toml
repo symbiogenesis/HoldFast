@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# The starter and offline reference copy this suite to the generated project root.
+schema = 2
+
+[[case]]
+name = "duplicate-and-miss"
+kind = "integration"
+source = "stdlib/sequences/byte-sequences/Search.hf"
+harness = "examples/lookup/lookup.c"
+expected_trace = ["first-duplicate", "insertion-point", "missing-sentinel", "input-unchanged"]
+expected_stdout = "First 8 at index 1. Missing 6 inserts at index 1. Bytes unchanged.\n"
+
+[[case]]
+name = "lookup-proof"
+kind = "proof"
+workspace = "."
+lock = "examples/settings.lock.json"
+required_claims = ["Settings.Lookup.FirstMatch", "Settings.Lookup.Locate"]

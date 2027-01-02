@@ -7916,8 +7916,8 @@ scope than the native comparisons.
 
 This part of [Q25hn](../../PLAN.md#q25hn) carries 16 h (8–24).
 The remaining 64 h (40–88) cover installation and the independent
-two-host trial. The [starter guide](../../examples/lookup.md) and
-[cases](../../lookup.cases.toml) use a separate settings lock.
+two-host trial. The [starter guide](../../examples/lookup/README.md) and
+[cases](../../examples/lookup/holdfast.tests.template.toml) use a separate settings lock.
 The native test checks the first duplicate, a missing key, its insertion
 point and unchanged bytes. Rocq replay checked 118 claims without added
 assumptions. After a provider rename, the old lock refused the changed
@@ -9398,7 +9398,7 @@ one edited site and the supported proof forms.
 
 ## Explaining a locked lookup failure
 
-The [lookup exercise](../../examples/lookup.md) removes the caller's
+The [lookup exercise](../../examples/lookup/README.md) removes the caller's
 sortedness premise. With `build-package --explain`, the failed call at
 `Settings.Lookup:71:12` leads to the requirement at `Sequences.Search:9:5`.
 The [diagnostic](../../tools/toolchain/clause_diagnostics.py) uses the
@@ -9430,7 +9430,7 @@ configurations, final client evidence and independent review.
 ## Q25mg · Rehearse installed lookup diagnosis and offline recovery
 
 The [installed rehearsal](../../tools/toolchain/starter_replay.py) ran
-the [locked lesson](../../examples/lookup.md#install-the-starter) through
+the [locked lesson](../../examples/lookup/README.md#install-the-starter) through
 the shipped CLI and stdio server. Removing sortedness exposed the call at
 `Settings.Lookup:71:12` and the requirement at `Sequences.Search:9:5`.
 Repair cleared the [editor diagnostic](../tooling/lsp-prototype.md#diagnosing-a-failed-call-across-packages)

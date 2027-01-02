@@ -212,7 +212,11 @@ Open `out/library/reference/index.html` for [quick guides](docs/tooling/authorin
 on ownership, contracts, proofs, errors and traps. Choose **Try a signature**.
 Remove `requires:forall` to see why the [linear search](stdlib/sequences/byte-sequences/Search.hf)
 can also take unsorted input. Add `--replay-rocq` when building the
-reference to check the proofs.
+reference to check the proofs. The same build creates a
+[lookup project](examples/lookup/README.md#try-it-from-a-checkout).
+Run `python tools/run.py holdfast test out/library` to try two searches
+in C and check the caller's proofs. Remove one guarantee from the search
+library to see why the caller needs it even when both searches still work.
 
 ### GitFanout
 

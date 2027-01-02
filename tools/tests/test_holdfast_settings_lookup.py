@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from toolchain import assurance_presets, packages, parser, rocq_cache, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
-from toolchain.lookup_feedback import other_network
+from toolchain.lookup_lesson import other_network
 
 _ROOT = TOOLS.parent
 _PROVIDER = Path("byte-sequences")

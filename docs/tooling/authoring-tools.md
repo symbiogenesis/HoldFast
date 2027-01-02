@@ -129,16 +129,25 @@ includes the installer and publishes the reference under `artifacts/reference`.
 - Choose **Find a proof** to see why an in-range offset stays within a
   slice. Search for `SliceIndex` to compare the model and the caller.
 
-For the [lookup exercise](../../examples/lookup.md), install the bundled
-tools into a fresh directory using the producer's installer and manifest
-digests. The [installation instructions](../../examples/lookup.md#install-the-starter)
-list the native prerequisites. The installed commands use the original
-producer's locked inputs without locating a Git checkout. The
+The [lookup exercise](../../examples/lookup/README.md) uses a separate
+`settings@v1` lock for the smaller graph needed by the caller. Both
+`build-reference` and the installed starter's `new` command copy the
+[suite template](../../examples/lookup/holdfast.tests.template.toml)
+to `holdfast.tests.toml` at the project root. The suite can then refer
+to the library, harness and lock with paths inside that directory.
+Run the [suite](testing.md#organize-a-suite) or just its caller proof.
+
+```console
+python tools/run.py holdfast test out/library
+python tools/run.py holdfast verify out/library
+```
+
+For a release bundle, follow the
+[installation instructions](../../examples/lookup/README.md#install-the-starter)
+using the producer's installer and manifest digests. The installed
+commands use the original locked inputs without locating a Git checkout. The
 [editor check](lsp-prototype.md#diagnosing-a-failed-call-across-packages)
-links a failed call to its provider. The exercise uses a separate
-`settings@v1` lock for the smaller graph needed by the caller. Its
-[package cases](tooling-protocols.md#package-owned-acceptance-cases)
-run the native lookup and replay the importing proof independently.
+links a failed call to its provider.
 
 The [catalog](../../examples/math-packages/guide/catalog.toml) belongs
 to the same lock as its providers and importing examples. The

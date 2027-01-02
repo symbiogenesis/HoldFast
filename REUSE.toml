@@ -12,7 +12,6 @@ path = [
     "examples/**",
     "stdlib/**",
     "holdfast-workspace.toml",
-    "lookup.cases.toml",
     "tools/**",
     ".editorconfig",
     ".gitattributes",

@@ -336,7 +336,7 @@ their compiler identities even when their names agree.
 
 Add `--package-diagnostics` to `--package-definition WORKSPACE LOCK` for
 live checks of unsaved mathematical modules. In the
-[lookup lesson](../../examples/lookup.md#break-and-repair-the-caller),
+[lookup lesson](../../examples/lookup/README.md#break-and-repair-the-caller),
 remove the sortedness requirement from `Locate`. The diagnostic points to
 the call and links to the exact requirement in the search provider.
 The message also includes both module locations for clients that do
