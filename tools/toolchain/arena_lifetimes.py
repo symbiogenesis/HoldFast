@@ -18,7 +18,7 @@ import toolchain as pure
 from toolchain import arena_placement, git_source, rocq_cache, solver_ledger, source_file
 from toolchain.hashing import sha256_bytes
 
-_ARENAPLAN = "f8c5a7f979dcdf1d7261a6f75799c97b59a02252"
+_ARENAPLAN = "f7d821d587427e4bd0c53f4841c228a52183841a"
 _MODEL = Path(__file__).resolve().parents[1] / "rocq" / "arena_lifetimes.v"
 _MAX_BYTES = 4096  # Cap unary naturals used in the concrete kernel checks.
 _EVENTS = ("Idle", "Access", "Submit", "Cancel", "Release")
