@@ -65,6 +65,16 @@ def _checked(source: Path, name: str, digest: str) -> bytes:
     return data
 
 
+def create_workspace_roots(folder: Path) -> None:
+    """Create every root bound by the lesson lock, including those without lesson packages."""
+    roots = tomllib.loads((folder / "holdfast-workspace.toml").read_text(encoding="utf-8")).get("roots")
+    if not isinstance(roots, list) or not roots or not all(isinstance(root, str) for root in roots):
+        raise ValueError("invalid lesson workspace roots")
+    for root in roots:
+        _check_relative_path(root)
+        (folder / root).mkdir(parents=True, exist_ok=True)
+
+
 def _publish(source: Path, destination: Path, files: dict[str, str], *, receipt: bytes | None = None) -> None:
     """Publish only the selected bytes into a fresh directory."""
     if destination.exists() or destination.is_symlink():
@@ -83,13 +93,7 @@ def _publish(source: Path, destination: Path, files: dict[str, str], *, receipt:
                 output.write(receipt)
             (staged / "manifest.sha256").write_text(hashlib.sha256(receipt).hexdigest(), encoding="ascii")
         else:
-            # The lesson lock binds the original workspace manifest, including roots with no lesson packages.
-            roots = tomllib.loads((staged / "holdfast-workspace.toml").read_text(encoding="utf-8")).get("roots")
-            if not isinstance(roots, list) or not roots or not all(isinstance(root, str) for root in roots):
-                raise ValueError("invalid lesson workspace roots")
-            for root in roots:
-                _check_relative_path(root)
-                (staged / root).mkdir(parents=True, exist_ok=True)
+            create_workspace_roots(staged)
         staged.rename(destination)
 
 
