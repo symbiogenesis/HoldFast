@@ -6190,8 +6190,8 @@ function writableLocal(env, { name, site }) {
   return binding;
 }
 
-function bindParameter(env, { name, mode }, value) {
-  env.set(name, mode === "ref" || mode === "out" ? { __kind: "binding", value } : value);
+function writableLoan({ mode }) {
+  return mode === "ref" || mode === "out";
 }
 
 class MathElaborator {
@@ -7133,6 +7133,10 @@ class MathElaborator {
         for (let i = 0; i < decl.parameters.length; i += 1) {
           const param = decl.parameters[i];
           const arg = expr.args[i];
+          if (writableLoan(param) || writableLoan(arg)) {
+            throw new HoldFastError("unsupported", arg.site.line, arg.site.column,
+              "calls with ref or out arguments require the native compiler");
+          }
           if (arg.label !== null) {
             seenNamed = true;
             if (arg.label !== param.name) {
@@ -7177,7 +7181,7 @@ class MathElaborator {
               }
             }
           }
-          bindParameter(callEnv, param, argumentValue);
+          callEnv.set(param.name, argumentValue);
         }
         for (const precondition of decl.contracts.requires) {
           this.checkContract(precondition, callEnv, `precondition of '${decl.name}' failed`, expr);
@@ -7344,7 +7348,8 @@ class MathElaborator {
             if (generic.mode !== "type") env.set(generic.name, 2n);
           }
           for (const param of decl.parameters) {
-            bindParameter(env, param, this.sampleValueForType(param.type, env));
+            const value = this.sampleValueForType(param.type, env);
+            env.set(param.name, writableLoan(param) ? { __kind: "binding", value } : value);
           }
           if (decl.body && !decl.contracts.requires.length) {
             const blockResult = this.evalBlock(decl.body, env);

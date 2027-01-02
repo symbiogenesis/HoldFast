@@ -1247,6 +1247,17 @@ for (const statement of [
     throw new Error(`Browser accepted a write to an immutable binding in ${statement}: ${JSON.stringify(result)}`);
   }
 }
+for (const mode of ["ref", "out"]) {
+  const source = [
+    "module Writes;",
+    `public Unit Put(${mode} Nat n) ensures n == 7 { n = 7; return (); }`,
+    `public Nat Run() { var x = 2; Put(${mode} x); return x; }`,
+  ].join("\n");
+  const result = await mod.browserApi("/api/evaluate", { source, expression: "Run()", valueType: "Nat" });
+  if (result.ok || result.error?.kind !== "unsupported" || !result.error.message.includes("native compiler")) {
+    throw new Error(`Browser silently copied a ${mode} argument: ${JSON.stringify(result)}`);
+  }
+}
 for (const [update, kind] of [["total -= 1", "type"], ["total += total", "limit"]]) {
   const source = `module Limit; public Nat Sum() { var total = 1; foreach (let i in 0..900) { ${update}; } return total; }`;
   const result = await mod.browserApi("/api/compile", { source });
