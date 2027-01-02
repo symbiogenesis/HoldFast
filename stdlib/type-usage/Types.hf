@@ -24,7 +24,7 @@ public definition Chunks.Chain<Nat> Demand(Nat n, Shape shape)
     decreases shape
 => match (shape)
 {
-    Natural => Demands.Zeros(n), Boolean => Demands.Zeros(n), Vector(item, length) => Demands.Sum(Demand(n, item), Usage.Count(n, length)), Boxed(_, item) => Demand(n, item), Arrow(_, input, output) => Demands.Sum(Demand(n, input), Demand(n, output)),
+    {Natural, Boolean} => Demands.Zeros(n), Vector(item, length) => Demands.Sum(Demand(n, item), Usage.Count(n, length)), Boxed(_, item) => Demand(n, item), Arrow(_, input, output) => Demands.Sum(Demand(n, input), Demand(n, output)),
 };
 
 /// Substitute a dimension expression throughout a graded type.

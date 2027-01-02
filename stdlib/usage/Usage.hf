@@ -12,7 +12,7 @@ public definition Chunks.Chain<Nat> Count(Nat n, Indices.Index term)
     decreases term
 => match (term)
 {
-    Indices.Slot(i) => Demands.Basis(n, i), Indices.Literal(_) => Demands.Zeros(n), Indices.Plus(x, y) => Demands.Sum(Count(n, x), Count(n, y)), Indices.Times(x, y) => Demands.Sum(Count(n, x), Count(n, y)),
+    Indices.Slot(i) => Demands.Basis(n, i), Indices.Literal(_) => Demands.Zeros(n), {Indices.Plus, Indices.Times}(x, y) => Demands.Sum(Count(n, x), Count(n, y)),
 };
 
 /// Reference counting produces exactly n entries.

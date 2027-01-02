@@ -42,6 +42,12 @@ Proof.
             andb (idx_eqb x a) (idx_eqb y b)); now rewrite IHx, IHy.
 Qed.
 
+Lemma normal_forms i j : hfSameNormalForm (encode i) (encode j) = idx_convb i j.
+Proof.
+  change (hfSame (hfNormalize (encode i)) (hfNormalize (encode j)) = idx_convb i j).
+  now rewrite !normalization, comparison.
+Qed.
+
 Lemma injective i j : encode i = encode j -> i = j.
 Proof.
   revert j. induction i; destruct j; cbn [encode]; unfold hfSlot, hfLiteral, hfPlus, hfTimes;
@@ -69,7 +75,7 @@ Qed.
 Definition checked_conversion : ltac:(let t := type of idx_convb_sound in exact t).
 Proof.
   intros i j same env. rewrite <- !evaluation. apply hfCheck.
-  now rewrite !normalization, comparison.
+  now rewrite normal_forms.
 Qed.
 
 Fixpoint shape (a : Ty) : hfShape :=
@@ -86,9 +92,9 @@ Proof.
   revert b. induction a as [| |x IHx n|q x IHx|q x IHx y IHy];
     intros [| |a m|r a|r a b]; try reflexivity.
   - change (andb (hfCompare (shape x) (shape a))
-              (hfSame (hfNormalize (encode n)) (hfNormalize (encode m))) =
+              (hfSameNormalForm (encode n) (encode m)) =
             andb (ty_convb x a) (idx_convb n m)).
-    now rewrite IHx, !normalization, comparison.
+    now rewrite IHx, normal_forms.
   - change (andb (Nat.eqb q r) (hfCompare (shape x) (shape a)) =
             andb (Nat.eqb q r) (ty_convb x a)).
     now rewrite IHx.

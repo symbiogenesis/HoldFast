@@ -18,9 +18,12 @@ proof
     }
 }
 
+/// Compare dimensions after folding constants and removing arithmetic identities.
+public definition bool SameNormalForm(Indices.Index left, Indices.Index right) => Indices.Same(Indices.Normalize(left), Indices.Normalize(right));
+
 /// A successful comparison of normal forms decides a sufficient conversion test.
 public theorem Check(Indices.Index left, Indices.Index right, Fn(Nat) -> Nat env)
-    requires Indices.Same(Indices.Normalize(left), Indices.Normalize(right))
+    requires SameNormalForm(left, right)
     ensures Indices.Eval(env, left) == Indices.Eval(env, right)
 proof
 {
@@ -36,6 +39,6 @@ proof
     let row = Indices.Plus(Indices.Literal(0), Indices.Literal(1));
     let width = Indices.Slot(widthId);
     let cells = Indices.Times(row, Indices.Plus(width, Indices.Literal(0)));
-    assert Indices.Same(Indices.Normalize(cells), Indices.Normalize(width));
+    assert SameNormalForm(cells, width);
     assert Indices.Eval(env, cells) == env(widthId) by Check(cells, width, env);
 }

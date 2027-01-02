@@ -28,7 +28,7 @@ public definition bool Compare(Types.Shape left, Types.Shape right)
         Types.Boolean => true, _ => false,
     }, Types.Vector(x, n) => match (right)
     {
-        Types.Vector(y, m) => Compare(x, y) && Indices.Same(Indices.Normalize(n), Indices.Normalize(m)), _ => false,
+        Types.Vector(y, m) => Compare(x, y) && Conversion.SameNormalForm(n, m), _ => false,
     }, Types.Boxed(q, x) => match (right)
     {
         Types.Boxed(r, y) => q == r && Compare(x, y), _ => false,
@@ -62,7 +62,7 @@ proof
             Types.Vector(y, m) =>
             {
                 assert Compare(x, y);
-                assert Indices.Same(Indices.Normalize(n), Indices.Normalize(m));
+                assert Conversion.SameNormalForm(n, m);
                 assert Meaning(env, x) == Meaning(env, y) by Sound(x, y, env);
                 assert Indices.Eval(env, n) == Indices.Eval(env, m) by Conversion.Check(n, m, env);
             }

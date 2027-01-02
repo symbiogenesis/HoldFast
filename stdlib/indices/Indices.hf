@@ -21,13 +21,13 @@ public definition Nat Eval(Fn(Nat) -> Nat env, Index index)
 /// Fold constants or remove the additive identity.
 public definition Index Add(Index a, Index b) => match ((a, b))
 {
-    (Literal(x), Literal(y)) => Literal(x + y), (Literal(0), _) => b, (_, Literal(0)) => a, _ => Plus(a, b),
+    (Literal(x), Literal(y)) => Literal(x + y), (Literal(0), x) or(x, Literal(0)) => x, _ => Plus(a, b),
 };
 
 /// Fold constants and handle zero and unit factors.
 public definition Index Multiply(Index a, Index b) => match ((a, b))
 {
-    (Literal(x), Literal(y)) => Literal(x * y), (Literal(0), _) => Literal(0), (_, Literal(0)) => Literal(0), (Literal(1), _) => b, (_, Literal(1)) => a, _ => Times(a, b),
+    (Literal(x), Literal(y)) => Literal(x * y), (Literal(0), _) or(_, Literal(0)) => Literal(0), (Literal(1), x) or(x, Literal(1)) => x, _ => Times(a, b),
 };
 
 /// Simplify both operands before folding the parent.
