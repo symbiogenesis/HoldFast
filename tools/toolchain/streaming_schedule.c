@@ -109,9 +109,24 @@ static unsigned char phase(int kind, int drop) {
     return (unsigned char)mask;
 }
 
+#ifdef COMPARE_PEER
+extern unsigned char peer(unsigned char state, const unsigned char *bytes, unsigned count);
+#endif
+
 static unsigned char dispatch(int request, int available, int drop, unsigned char seed,
                               unsigned char *up, unsigned char *down) {
     *up = *down = 0;
+#ifdef COMPARE_PEER
+    if (request == PEER) {
+        for (unsigned i = 0; i < current->parts; ++i) {
+            struct range r = current->chunk[i];
+            seed = peer(seed, data + r.start, r.count);
+            published[i] = seed;
+        }
+        published[current->parts] = seed;
+        return PEER;
+    }
+#endif
     if (request != AUTO && request != SCALAR && request != THREADED &&
         request != PACKED && request != PACKED_THREADED) return 0;
 #ifdef SCALAR_ONLY
@@ -169,20 +184,7 @@ static void report(int request, int available, int drop, unsigned char seed) {
         if (published[i] != 0xa5) abort();
 }
 
-#ifdef COMPARE_PEER
-extern unsigned char peer(unsigned char state, const unsigned char *bytes, unsigned count);
-
-static int compare_peer(void) {
-    unsigned char state = 0;
-    for (unsigned i = 0; i < current->parts; ++i) {
-        struct range r = current->chunk[i];
-        state = peer(state, data + r.start, r.count);
-        published[i] = state;
-    }
-    published[current->parts] = state;
-    return PEER;
-}
-
+#ifdef MEASURE
 static long long timestamp(void) {
     struct timespec t;
     if (clock_gettime(CLOCK_MONOTONIC, &t)) abort();
@@ -191,18 +193,19 @@ static long long timestamp(void) {
 
 static void sample(unsigned trial) {
     unsigned char expected[PARTS + 1], up, down;
-    if (dispatch(SCALAR, 1, 0, 0, &up, &down) != SCALAR) abort();
-    memcpy(expected, published, current->parts + 1);
+    /* Read the [independent prefixes](streaming_schedule.py#_oracle) before timing any route. */
+    if (fread(expected, 1, current->parts + 1, stdin) != current->parts + 1) abort();
     /* Rotate route order through an initial round, a warm-up and five samples. */
     for (unsigned round = 0; round < 7; ++round) {
         for (unsigned k = 0; k < 5; ++k) {
             int route = (int)((k + round) % 5) + 1;
+            unsigned mask = route == THREADED || route == PACKED_THREADED ? (1U << current->lanes) - 1 : 0;
             memset(published, 0xa5, sizeof(published));
             long long start = timestamp();
-            int actual = route == PEER ? compare_peer() :
-                         dispatch(route == THREADED ? AUTO : route, 1, 0, 0, &up, &down);
+            int actual = dispatch(route == THREADED ? AUTO : route, 1, 0, 0, &up, &down);
             long long elapsed = timestamp() - start;
-            if (actual != route || memcmp(expected, published, current->parts + 1)) abort();
+            if (actual != route || up != mask || down != mask ||
+                memcmp(expected, published, current->parts + 1)) abort();
             if (round != 1)
                 fprintf(stderr, "%u %u %d %lld\n", trial, round, actual, elapsed);
         }
@@ -223,7 +226,7 @@ int main(void) {
 #ifdef SIZE_PROBE
         report(request, 1, 0, 0);
 #else
-#ifdef COMPARE_PEER
+#ifdef MEASURE
         sample(i);
         const unsigned seeds = 1;
 #else
@@ -238,6 +241,9 @@ int main(void) {
             report(PACKED, 1, 0, (unsigned char)s);
             report(PACKED_THREADED, 1, 0, (unsigned char)s);
             report(PACKED_THREADED, 0, 0, (unsigned char)s);
+#ifdef COMPARE_PEER
+            report(PEER, 1, 0, (unsigned char)s);
+#endif
         }
 #endif
         for (unsigned j = 0; j < current->bytes; ++j)
