@@ -331,6 +331,19 @@ times edges. A larger campaign returns `incomplete` with
 `observer-replay-limit`. The [append trial](../language/application-profile.md#recovery-between-processes)
 uses this check on the durable state of the coordinator and worker.
 
+Run `python3 tools/run.py test --only holdfast_model_check_arena --require-toolchain`
+in Linux or WSL to compare [ArenaLifecycle](../../examples/arena_lifecycle.hf)
+with the [C11 arena trial](../language/systems-profile.md#fixed-capacity-arena-trial).
+The [observer](../../tools/tests/fixtures/arena_lifecycle.c) starts with one
+eight-byte grant and no ordinary allocations. It reads the live grant and
+generation after each action and retains the first grant's cancellation and
+release flags across reset. The [test](../../tools/tests/test_holdfast_model_check_arena.py)
+compares observations at `-O0` and `-O2` across all 14 enabled edges.
+It replays two failures. One faulty version allows reset while a grant
+is live. The other returns the correct error for a late completion but
+clears the new grant. The test covers the trial's call boundaries.
+Device behavior requires separate evidence.
+
 Run `python3 tools/run.py test --only holdfast_model_check_copy --require-toolchain`
 in Linux or WSL to compile and exercise the copy observer. The 11 reachable
 states have 45 enabled edges, requiring 156 calls across the reset runs.
