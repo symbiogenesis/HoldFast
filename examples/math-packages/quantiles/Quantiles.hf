@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+module Client.Quantiles;
+
+import Collections.Rank;
+
+/// Locate the upper median bin. An empty histogram leaves the output unchanged.
+public bool UpperMedian(in Span<byte> histogram, ref usize bin)
+    ~> reads(histogram), writes(bin)
+    requires histogram.CanRead
+    ensures result ==> bin < histogram.Length / 4usize
+    ensures !result ==> bin == old(bin)
+{
+    let total = Rank.Prefix(in histogram, histogram.Length / 4usize);
+    return Rank.Select(in histogram, total / 2u32, ref bin);
+}

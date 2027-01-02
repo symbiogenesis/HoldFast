@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "quantiles"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Client.Quantiles" = "Quantiles.hf"
+
+[dependencies]
+rank = "v1"
