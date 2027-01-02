@@ -3,16 +3,19 @@
 
 import hashlib
 import subprocess
-from io import BytesIO
+from contextlib import redirect_stderr
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.lsp_wire import frame, read_replies, server_command
-from tests.test_holdfast_lsp_projection import _notice, _request
+from tests.test_holdfast_lsp_projection import _error_code, _notice, _request
 from toolchain import elaborate, lsp_workspace, lsp_workspace_clients, packages, parser
+from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.inspection_facts import InspectionError
+from toolchain.lsp import Server
 
 _PROVIDER = "module Measure.Core;\r\npublic definition Nat /* 🚀 */ Count(Nat n) => n + 1;\r\n"
 _OTHER = "module Other.Core;\npublic definition Nat Count(Nat n) => n + 2;\n"
@@ -105,6 +108,30 @@ def _expected(path: Path, source: str, line: int) -> dict[str, object]:
 def _location(path: Path, line: int, start: int, spelling: str = "Count") -> dict[str, object]:
     return {"uri": path.as_uri(), "range": {"start": {"line": line, "character": start},
                                            "end": {"line": line, "character": start + len(spelling)}}}
+
+
+def _oversized_provider() -> None:
+    caller, provider = TOOLS / "Caller.hf", TOOLS / "Provider.hf"
+    uri = provider.as_uri()
+    lookup = Mock(return_value=None)
+    server = Server(workspace_lookup=lookup, workspace_checker=Mock(return_value={}))
+    server.handle(_request("initialize"))
+    server.handle(_notice("initialized"))
+    server.handle(_open(caller, _CLIENT))
+    with redirect_stderr(StringIO()):
+        publications = server.handle(_open(provider, " " * (MAX_SOURCE_BYTES - 1) + "é"))
+    ensure(server.desynchronized == {uri} and server.documents[uri].text == "",
+           "oversized provider disappeared from package freshness checks")
+    ensure(any(p["params"] == {"uri": caller.as_uri(), "version": 1, "diagnostics": []} for p in publications),
+           "oversized provider did not withdraw caller diagnostics")
+    ensure(_error_code(server.handle(_definition(2, provider, 0, 0))) == -32801,
+           "oversized provider appeared synchronized")
+    server.handle(_definition(3, caller, 4, 0))
+    ensure(lookup.call_args is not None and lookup.call_args.args[4] == {uri},
+           "caller lookup could fall back to stale provider bytes")
+    server.handle(_change(provider, 2, _PROVIDER))
+    ensure(not server.desynchronized and server.documents[uri].text == _PROVIDER,
+           "full replacement did not restore provider synchronization")
 
 
 def _locked_workspace() -> None:
@@ -1125,6 +1152,7 @@ def _qualification_transcript() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("LSP retains oversized provider opens as out of sync until replacement", _oversized_provider),
         Case("LSP locked workspace resolves definitions, references and symbols and refuses stale inputs",
              _locked_workspace, lane="toolchain"),
         Case("LSP navigation keeps its sources and scopes independent of the checked closure", _snapshot_isolation),

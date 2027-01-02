@@ -619,7 +619,7 @@ class Server:
                     _invalid("expected HoldFast languageId")
                 version = _integer(document.get("version"))
                 text = _string(document.get("text"))
-                if is_workspace_input and len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
+                if self.workspace_lookup is not None and len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
                     # Keep a desynchronized slot so package queries cannot silently use the disk copy.
                     self.documents[uri] = self._new_snapshot(uri, version, "")
                     self.received_versions[uri] = version
