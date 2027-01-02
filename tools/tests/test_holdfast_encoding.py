@@ -133,7 +133,8 @@ def _refusals() -> None:
         values = workspace / "helpers/Values.hf"
         original = values.read_bytes()
         for old, new in (
-            (b"Err(error) => Err<Option<T>, E>(error)", b"Err(error) => Ok<Option<T>, E>(None<T>)"),
+            (b"MapResult(entry, value => Some(value))",
+             b"Ok<Option<T>, E>(ResultOr(MapResult(entry, value => Some(value)), None<T>))"),
             (b"Some(value) => next(value)", b"Some(value) => None<U>"),
             (b"Some(value) => value,", b"Some(value) => fallback,"),
             (b"Ok(value) => value,", b"Ok(value) => fallback,"),

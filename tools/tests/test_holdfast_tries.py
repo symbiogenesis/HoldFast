@@ -14,6 +14,9 @@ def _routing() -> None:
     with temporary_directory() as directory:
         lock = directory / "routing.lock"
         packages.lock_package(ROOT, ROOT, "routing", "v1", lock)
+        _, _, modules = packages.checked_modules(ROOT, ROOT, lock, linked_proofs=True)
+        ensure(modules["Math.Tries"].gallina.count("_FirstSomeChain") == 2,
+               "both branches of longest-prefix lookup must apply the shared fallback law")
         report = assurance_presets.evaluate_package_assurance(
             ROOT, ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}),
             replay=True, use_replay_cache=False,
@@ -23,6 +26,7 @@ def _routing() -> None:
         checked = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
         for module, laws in (
+            ("Math.Values", ("FirstSomePresent", "FirstSomeMissing", "FirstSomeChain")),
             ("Math.Tries", ("Rebase", "ReadUpdate", "ReadOther", "ExactWins", "LongestCorrect", "RemoveSingleton",
                             "SameRefl", "SameSound")),
             ("Routing.Table", ("Override", "Unrelated", "Withdrawal")),
@@ -40,6 +44,8 @@ def _refusals() -> None:
         provider = workspace / "tries/Tries.hf"
         client = workspace / "routing/Table.hf"
         for path, old, new, module in (
+            (workspace / "helpers/Values.hf", b"None => fallback, Some(value) => item,",
+             b"None => fallback, Some(value) => fallback,", "Math.Values"),
             (provider, b"Low(q) => Same(k, q), _ => false", b"Low(q) => Same(k, q), _ => true", "Math.Tries"),
             (provider, b"Update<T>(parts.LowChild, k, item)", b"Update<T>(parts.HighChild, k, item)", "Math.Tries"),
             (provider, b"Prefer(parts.Item, fallback)", b"Prefer(fallback, parts.Item)", "Math.Tries"),

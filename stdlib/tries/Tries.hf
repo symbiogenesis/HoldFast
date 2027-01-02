@@ -3,7 +3,7 @@ module Math.Tries;
 
 import Math.Values
 {
-    Option, None, Some
+    Option, None, Some, FirstSome, FirstSomeChain
 };
 
 /// Bits in traversal order. Stop selects the current binding, including the root.
@@ -109,10 +109,7 @@ public definition Trie<T> Update<T>(Trie<T> tree, Path key, Option<T> item)
 };
 
 /// Keep the first present binding, using the second only on a miss.
-public definition Option<T> Prefer<T>(Option<T> item, Option<T> fallback) => match (item)
-{
-    None => fallback, Some(value) => item,
-};
+public definition Option<T> Prefer<T>(Option<T> item, Option<T> fallback) => FirstSome(item, fallback);
 
 /// Return the deepest binding on the path. Use fallback only if no prefix is bound.
 public definition Option<T> Longest<T>(Trie<T> tree, Path key, Option<T> fallback)
@@ -266,17 +263,6 @@ public definition Option<T> Deepest<T>(Trie<T> tree, Path key)
     Stop => Lookup(tree, Stop()), Low(k) => Prefer(Deepest<T>(Split(tree).LowChild, k), Lookup(tree, Stop())), High(k) => Prefer(Deepest<T>(Split(tree).HighChild, k), Lookup(tree, Stop())),
 };
 
-private lemma PreferChain<T>(Option<T> first, Option<T> second, Option<T> last)
-    ensures Prefer(first, Prefer(second, last)) == Prefer(Prefer(first, second), last)
-proof
-{
-    match (first)
-    {
-        Some(x) => assert Some(x) == Some(x);
-        None => assert Prefer(second, last) == Prefer(second, last);
-    }
-}
-
 /// The single downward pass gives priority to the deepest binding, for any fallback.
 public theorem LongestCorrect<T>(Trie<T> tree, Path key, Option<T> fallback)
     decreases key
@@ -295,7 +281,7 @@ proof
             {
                 Longest(child, k, best);
                 == Prefer(Deepest(child, k), best) by LongestCorrect(child, k, best);
-                == Prefer(Prefer(Deepest(child, k), x), fallback) by PreferChain(Deepest(child, k), x, fallback);
+                == Prefer(Prefer(Deepest(child, k), x), fallback) by FirstSomeChain(Deepest(child, k), x, fallback);
             }
         }
         High(k) =>
@@ -305,7 +291,7 @@ proof
             {
                 Longest(child, k, best);
                 == Prefer(Deepest(child, k), best) by LongestCorrect(child, k, best);
-                == Prefer(Prefer(Deepest(child, k), x), fallback) by PreferChain(Deepest(child, k), x, fallback);
+                == Prefer(Prefer(Deepest(child, k), x), fallback) by FirstSomeChain(Deepest(child, k), x, fallback);
             }
         }
     }
