@@ -14,7 +14,7 @@ def _install() -> None:
         source = directory.resolve()
         contents = {name: name.encode() for name in (
             starter.LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock", "reference/index.html",
-            *starter.LESSON_FILES, "examples/math-packages/settings/v2/Lookup.hf", "stdlib/core/primitives/Values.hf",
+            *starter.LESSON_FILES, "examples/math-packages/settings/v2/Lookup.hf", "stdlib/core/values/Values.hf",
             "stdlib/math/unused/Unused.hf",
         )}
         contents[packages.WORKSPACE_MANIFEST] = (
