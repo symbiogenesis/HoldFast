@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests.fanout_fixture import commit, finish_args, fixture, git, init, refuses
 from tests.harness import Case, ensure
 from toolchain.cli import fanout
+from toolchain.commands import WSL_RUNNER
 from toolchain.fanout_api import manager, retire
 
 INDEPENDENT_CASES = True
@@ -175,7 +176,7 @@ def _validation_commands_and_init_refusals() -> None:
             len(win_cmds) == 2
             and win_cmds[1][0] == "guest candidate validation"
             and win_cmds[1][1]
-            == ["wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py", "validate", "--candidate", "--jobs", "4"],
+            == [*WSL_RUNNER, "validate", "--candidate", "--jobs", "4"],
             f"guest flag appends WSL validate --candidate on Windows, got {win_cmds}",
         )
         with patch.object(sys, "platform", "linux"):

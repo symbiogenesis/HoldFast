@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Command descriptions and dispatch requirements for the repository tools."""
 
+from collections.abc import MutableMapping
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -9,6 +10,16 @@ type Environment = Literal["runtime", "inspection", "site", "dev"]
 # Dispatch, parser bootstrap and the setup check must see the same WSL account and switches.
 WSL_PYTHON = ("wsl", "-u", "root", "-e", "/usr/bin/env", "OPAMROOT=/root/.opam", "python3", "-B")
 WSL_RUNNER = (*WSL_PYTHON, "tools/run.py")
+NO_CACHE_ENV = "HOLDFAST_NO_CACHE"
+
+
+def forward_cache_setting(env: MutableMapping[str, str]) -> None:
+    """Forward a [clean-room replay](../../docs/assurance/threat-model.md#clean-room-replay-commands) to WSL."""
+    if env.get(NO_CACHE_ENV):
+        # A preexisting /w entry only travels out of WSL. Forward the raw value once.
+        entries = [entry for entry in env.get("WSLENV", "").split(":")
+                   if entry and entry.partition("/")[0].upper() != NO_CACHE_ENV]
+        env["WSLENV"] = ":".join([*entries, NO_CACHE_ENV])
 
 
 @dataclass(frozen=True)

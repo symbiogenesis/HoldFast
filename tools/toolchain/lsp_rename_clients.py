@@ -12,6 +12,7 @@ from pathlib import Path
 from filelock import FileLock
 
 from toolchain import lsp_clients as clients
+from toolchain.commands import WSL_RUNNER
 from toolchain.hashing import file_sha256
 from toolchain.protocol_json import decode_message
 
@@ -320,7 +321,7 @@ def qualify_editor_pair(command: str, scope: str, disk: str, neovim: str, elisp:
                         verify: Callable[[dict[str, object], dict[str, object], str], None], *,
                         server_args: tuple[str, ...] = (), setup: SessionSetup | None = None) -> dict[str, object]:
     if sys.platform == "win32":
-        result = subprocess.run(["wsl", "-u", "root", "-e", "python3", "tools/run.py", "holdfast-lsp", command],
+        result = subprocess.run([*WSL_RUNNER, "holdfast-lsp", command],
                                 cwd=Path(__file__).resolve().parents[2], capture_output=True,
                                 timeout=420, check=False)
         if result.returncode:

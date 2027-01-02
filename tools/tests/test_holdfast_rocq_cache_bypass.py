@@ -171,7 +171,8 @@ def _validate_and_cli_flags() -> None:
             seen_envs.append(dict(env) if isinstance(env, dict) else None)
             return subprocess.CompletedProcess(command, 0)
 
-        with patch.object(validate.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
+        with (patch.dict(os.environ, {"WSLENV": "FOO/u:HOLDFAST_NO_CACHE/w"}),
+              patch.object(validate.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO())):
             code = validate.run(tmp, (validate.ValidationStep("step", ("ok",), 5),), "test", no_cache=True)
         seen_env = seen_envs[0] if len(seen_envs) == 1 else None
         ensure(code == 0 and seen_env is not None, "validate.run failed")
@@ -181,7 +182,7 @@ def _validate_and_cli_flags() -> None:
         if os.name == "nt":
             wslenv = seen_env.get("WSLENV", "")
             ensure(
-                any(entry.split("/", 1)[0] == rocq_cache.NO_CACHE_ENV for entry in wslenv.split(":") if entry),
+                wslenv == "FOO/u:HOLDFAST_NO_CACHE",
                 f"Windows validate --no-cache must forward HOLDFAST_NO_CACHE via WSLENV, got {wslenv!r}",
             )
 
@@ -209,15 +210,18 @@ def _validate_and_cli_flags() -> None:
 def _guest_env_forwarding() -> None:
     import run as run_mod
 
-    env_without = {k: v for k, v in os.environ.items() if k != rocq_cache.NO_CACHE_ENV}
-    with patch.dict(os.environ, env_without, clear=True):
-        ensure(run_mod._guest_env() is None, "_guest_env should be None when HOLDFAST_NO_CACHE is unset")
-    with patch.dict(os.environ, {rocq_cache.NO_CACHE_ENV: "1", "WSLENV": "FOO/u"}, clear=False):
-        forwarded = run_mod._guest_env()
-        if forwarded is None:
-            raise AssertionError("_guest_env should return env when HOLDFAST_NO_CACHE is set")
-        entries = forwarded.get("WSLENV", "").split(":")
-        ensure("FOO/u" in entries and rocq_cache.NO_CACHE_ENV in entries, f"unexpected WSLENV: {entries!r}")
+    for setting, original, expected in (
+        ("", "FOO/u", "FOO/u"),
+        ("1", "FOO/u", "FOO/u:HOLDFAST_NO_CACHE"),
+        ("1", "FOO/u:HOLDFAST_NO_CACHE/w:BAR/p", "FOO/u:BAR/p:HOLDFAST_NO_CACHE"),
+        ("yes", "HOLDFAST_NO_CACHE/p:HOLDFAST_NO_CACHE", "HOLDFAST_NO_CACHE"),
+    ):
+        with (patch.dict(os.environ, {rocq_cache.NO_CACHE_ENV: setting, "WSLENV": original}),
+              patch.object(run_mod.sys, "platform", "win32"),
+              patch.object(run_mod.cheriasm_pin, "prepare"),
+              patch.object(run_mod, "_run_in_wsl", return_value=0) as launch):
+            ensure(run_mod.main(["holdfast-parser", "--help"]) == 0 and launch.called, "missing WSL dispatch")
+            ensure(os.environ["WSLENV"] == expected, f"unexpected WSLENV for {original!r}")
 
 
 def _proof_harness_reports_bypass() -> None:

@@ -19,6 +19,7 @@ from pathlib import Path
 from filelock import FileLock
 
 from toolchain import elaborate_types, proofenv, solver_ledger
+from toolchain.commands import NO_CACHE_ENV
 from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, sha256_bytes
 
 type CompileFn = Callable[[list[str], Path, str], subprocess.CompletedProcess[str]]
@@ -47,7 +48,6 @@ _ROCQLIB_ANCHOR_VOS: tuple[str, ...] = (
     "rocq-stdlib/rocq.d/micromega/Lia.vo",
 )
 
-NO_CACHE_ENV = "HOLDFAST_NO_CACHE"
 _NO_CACHE_LOCK = threading.Lock()
 _NO_CACHE_STACK: list[str | None] = []
 
