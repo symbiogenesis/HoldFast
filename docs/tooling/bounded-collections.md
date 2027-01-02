@@ -2,7 +2,7 @@
 
 # Bounded byte collections
 
-Use [Collections.Bytes](../../stdlib/collections/Bytes.hf)
+Use [Collections.Bytes](../../stdlib/collections/bounded-collections/Bytes.hf)
 to keep a vector, ring FIFO, map or set in caller-supplied storage.
 Use a [deque](#double-ended-queue) to add or take work at either end,
 or a [priority queue](#priority-queue) to take the lowest numbered priority first.
@@ -45,8 +45,8 @@ Copy the value first if you need to use it after removal.
 
 ## Double-ended queue
 
-Import [Collections.Deque](../../stdlib/collections/Deque.hf) and
-[Collections.Bytes](../../stdlib/collections/Bytes.hf) together. Both use the
+Import [Collections.Deque](../../stdlib/collections/bounded-collections/Deque.hf) and
+[Collections.Bytes](../../stdlib/collections/bounded-collections/Bytes.hf) together. Both use the
 same ring, head and live count. Start with `head` and `count` at zero.
 
 | Operation | Front | Back |
@@ -67,7 +67,7 @@ Adding to a full ring or reading or taking from an empty one returns
 
 ## Priority queue
 
-Import [Collections.PriorityQueue](../../stdlib/collections/PriorityQueue.hf).
+Import [Collections.PriorityQueue](../../stdlib/collections/bounded-collections/PriorityQueue.hf).
 Supply two disjoint, initialized spans of equal length and start `count` at
 zero. Slot `i` pairs `priorities[i]` with `jobs[i]`. Both bytes can take
 any value, including zero. Smaller priorities run first.
@@ -90,8 +90,8 @@ empty queue return `false` with both spans, the count and all outputs unchanged.
 
 ## Hash map for 32-bit keys
 
-Import [`Collections.HashMap`](../../stdlib/collections/HashMap.hf)
-from `collections` revision `v1`. Give it two disjoint, initialized
+Import [`Collections.HashMap`](../../stdlib/collections/bounded-collections/HashMap.hf)
+from `bounded-collections` revision `v1`. Give it two disjoint, initialized
 `Span<byte>` buffers. For capacity `c`, supply `c` bytes of `tags`, at least
 `8c` bytes of `entries` and a `usize` count. For example, 256 slots take
 256 tag bytes and 2,048 entry bytes. Use the same buffers and count

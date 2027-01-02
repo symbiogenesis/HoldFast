@@ -128,12 +128,12 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | --- | --- | --- |
 | `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [recovery across providers](../docs/language/application-profile.md#testing-recovery-across-providers) in memory and on SQLite. The guest adds locked binding and effect checks. |
 | `python3 tools/run.py test --only holdfast_stdlib --require-toolchain` | guest | Build every [standard library](../stdlib/README.md) revision independently and check that the offline reference uses the same providers |
-| `python3 tools/run.py test --only holdfast_cuts --require-toolchain` | guest | Check the [duplicate range](../stdlib/cuts/README.md), iteration bound and native read counts |
-| `python3 tools/run.py test --only holdfast_rank --require-toolchain` | guest | Check [Fenwick tree](../stdlib/rank/README.md) updates, conversion, range counts, selection and the median caller |
-| `python3 tools/run.py test --only holdfast_queues --require-toolchain` | guest | Replay [persistent FIFO](../stdlib/queues/README.md) order, work bounds and branching costs |
-| `python3 tools/run.py test --only holdfast_tries --require-toolchain` | guest | Replay [prefix map](../stdlib/tries/README.md) edits, pruning, longest matches and routing |
-| `python3 tools/run.py test --only holdfast_matrices --require-toolchain` | guest | Replay [typed contractions](../stdlib/matrices/README.md) and reject incompatible axes |
-| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../stdlib/common/Common.hf) and an importing client |
+| `python3 tools/run.py test --only holdfast_cuts --require-toolchain` | guest | Check the [duplicate range](../stdlib/sequences/sorted-ranges/README.md), iteration bound and native read counts |
+| `python3 tools/run.py test --only holdfast_rank --require-toolchain` | guest | Check [Fenwick tree](../stdlib/collections/fenwick-tree/README.md) updates, conversion, range counts, selection and the median caller |
+| `python3 tools/run.py test --only holdfast_queues --require-toolchain` | guest | Replay [persistent FIFO](../stdlib/math/queues/README.md) order, work bounds and branching costs |
+| `python3 tools/run.py test --only holdfast_tries --require-toolchain` | guest | Replay [prefix map](../stdlib/math/tries/README.md) edits, pruning, longest matches and routing |
+| `python3 tools/run.py test --only holdfast_matrices --require-toolchain` | guest | Replay [typed contractions](../stdlib/math/matrices/README.md) and reject incompatible axes |
+| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../stdlib/core/ranges/Ranges.hf) and an importing client |
 | `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
 | `python tools/run.py holdfast-parser benchmark-word-count [--replay-rocq]` | guest | Measure [bounded word updates](../docs/tooling/elaboration-prototype.md#measuring-bounded-updates), key copies, code, static frame and optional source proof costs |
 | `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/Encoding.hf) |

@@ -17,7 +17,7 @@ on a miss. `LowerBound` always returns the insertion point.
 Open the [calling package](math-packages/settings/Lookup.hf)
 and look at the last guarantee of `FirstMatch`. Every key before the
 result must be strictly smaller. The [workspace](../holdfast-workspace.toml)
-connects this example to the [standard library search operations](../stdlib/sequences/Search.hf).
+connects this example to the [standard library search operations](../stdlib/sequences/byte-sequences/Search.hf).
 
 ## Install the starter
 
@@ -109,8 +109,8 @@ python -I tools/starter.py test-package lesson/lookup.cases.toml --case lookup-p
 
 ## Change a guarantee without changing the code
 
-In `lesson/stdlib/sequences/Search.hf`, remove this guarantee
-from [`LowerBound`](../stdlib/sequences/Search.hf).
+In `lesson/stdlib/sequences/byte-sequences/Search.hf`, remove this guarantee
+from [`LowerBound`](../stdlib/sequences/byte-sequences/Search.hf).
 
 ```hf
     ensures (forall (usize i) when 0usize <= i < result => keys[i] < key)

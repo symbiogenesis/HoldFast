@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent controls for the parsed bounded lower bound searches."""
 
+import re
 from bisect import bisect_left
 from dataclasses import asdict, replace
 from itertools import combinations_with_replacement
@@ -55,9 +56,9 @@ def _refutations() -> None:
     controls = {
         "overflow": ("representability", b"lo + hi", b"lo + hi", {"sum": 2 * maximum - 1, "maximum": maximum}),
         "off-by-one": ("loop-invariant-maintenance", b"invariant (forall (usize i) when hi", b"hi = mid - 1usize;",
-                       {"mid": 1, "a[mid]": 1, "next_hi": 0, "i": 0, "a[i]": 0}),
+                       {"mid": 1, "keys[mid]": 1, "next_hi": 0, "i": 0, "keys[i]": 0}),
         "stall": ("decreases-termination", b"decreases hi - lo", b"lo = mid;",
-                  {"mid": 0, "a[mid]": 0, "next_lo": 0, "measure": 1, "next_measure": 1}),
+                  {"mid": 0, "keys[mid]": 0, "next_lo": 0, "measure": 1, "next_measure": 1}),
     }
     with parser.cached_build(_ROOT) as compiled:
         for label, (role, clause, operation, observations) in controls.items():
@@ -92,24 +93,24 @@ def _refutations() -> None:
 def _reject_unmodeled_edits() -> None:
     source = _SOURCE.read_bytes()
     changes = (
-        (b"module LowerBound;", b"module Other;"),
+        (b"module Sequences.WordSearch;", b"module Other;"),
         (b"in Span<i64>", b"ref Span<i64>"),
         (b"usize key", b"i64 key"),
-        (b"reads(a)", b"writes(a)"),
-        (b"requires a.CanRead", b"requires true"),
-        (b"i <= j < a.Length", b"i < j < a.Length"),
-        (b"a[i] <= a[j]", b"a[i] >= a[j]"),
-        (b"result <= a.Length", b"result < a.Length"),
+        (b"reads(keys)", b"writes(keys)"),
+        (b"requires keys.CanRead", b"requires true"),
+        (b"i <= j < keys.Length", b"i < j < keys.Length"),
+        (b"keys[i] <= keys[j]", b"keys[i] >= keys[j]"),
+        (b"result <= keys.Length", b"result < keys.Length"),
         (b"i < result", b"i <= result"),
-        (b"key <= a[i]", b"key < a[i]"),
+        (b"key <= keys[i]", b"key < keys[i]"),
         (b"var lo = 0usize", b"var lo = 1usize"),
         (b"lo < hi", b"lo <= hi"),
-        (b"lo <= hi <= a.Length", b"lo < hi <= a.Length"),
+        (b"lo <= hi <= keys.Length", b"lo < hi <= keys.Length"),
         (b"i < lo", b"i <= lo"),
         (b"hi <= i", b"hi < i"),
         (b"decreases hi - lo", b"decreases hi"),
         (b"/ 2usize", b"/ 0usize"),
-        (b"a[mid] < key", b"a[mid] <= key"),
+        (b"keys[mid] < key", b"keys[mid] <= key"),
         (b"lo = mid + 1usize", b"lo = mid + 2usize"),
         (b"return lo;", b"return hi;"),
         (b"return lo;", b"lo = hi; return lo;"),
@@ -188,8 +189,8 @@ def _ordinary_controls() -> None:
     with parser.cached_build(_ROOT) as compiled:
         for element in (b"i64", b"usize"):
             body = source.split(b"public usize ")[1 if element == b"i64" else 2]
-            candidate = b"module Independent;\npublic usize " + body.replace(b"LowerBound", b"Partition").replace(
-                b"mid", b"center").replace(b"key", b"needle")
+            renamed = body.replace(b"LowerBound", b"Partition").replace(b"mid", b"center")
+            candidate = b"module Independent;\npublic usize " + re.sub(rb"\bkey\b", b"needle", renamed)
             checked = elaborate.elaborate(candidate, parser.parse_source(compiled, candidate, surface=True))
             ensure(not solver_ledger.ledger(checked.gallina), "renaming lost the fold proof")
             for before, after, reason in (
@@ -197,14 +198,14 @@ def _ordinary_controls() -> None:
                 (b"hi = center;", b"hi = center - 1usize;", "subtraction"),
                 (b"lo = center + 1usize;", b"lo = center;", "assertion"),
                 (b"hi = center;", b"hi = lo;", "assertion"),
-                (b"a[center] < needle", b"a[center] <= needle", "assertion"),
-                (b"requires a.CanRead", b"", "Span.CanRead"),
-                (b"requires (forall (usize i, usize j) when i <= j < a.Length => a[i] <= a[j])", b"", "assertion"),
-                (b"a[i] <= a[j]", b"a[j] <= a[i]", "assertion"),
+                (b"keys[center] < needle", b"keys[center] <= needle", "assertion"),
+                (b"requires keys.CanRead", b"", "Span.CanRead"),
+                (b"requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])", b"", "assertion"),
+                (b"keys[i] <= keys[j]", b"keys[j] <= keys[i]", "assertion"),
                 (b"decreases hi - lo", b"decreases hi", "assertion"),
-                (b"i < lo => a[i] < needle", b"i < lo => needle < a[i]", "assertion"),
-                (b"hi <= i < a.Length => needle <= a[i]", b"hi <= i < a.Length => needle < a[i]", "assertion"),
-                (b"result <= i < a.Length => needle <= a[i]", b"result <= i < a.Length => needle < a[i]", "assertion"),
+                (b"i < lo => keys[i] < needle", b"i < lo => needle < keys[i]", "assertion"),
+                (b"hi <= i < keys.Length => needle <= keys[i]", b"hi <= i < keys.Length => needle < keys[i]", "assertion"),
+                (b"result <= i < keys.Length => needle <= keys[i]", b"result <= i < keys.Length => needle < keys[i]", "assertion"),
             ):
                 invalid = candidate.replace(before, after)
                 ensure(invalid != candidate, f"mutation missed {before!r}")

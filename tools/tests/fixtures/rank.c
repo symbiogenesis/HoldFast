@@ -69,7 +69,7 @@ static void select_order(uint32_t order) {
     while (expected < bins && frequencies[expected] <= remaining)
         remaining -= frequencies[expected++];
     reads = writes = 0;
-    CHECK(Select(arena, &tree, order, &bin) == (expected < bins));
+    CHECK(SelectByRank(arena, &tree, order, &bin) == (expected < bins));
     CHECK(bin == (expected < bins ? expected : ULONG_MAX));
     CHECK(!writes && reads <= 4 * levels);
 }
@@ -78,14 +78,14 @@ static void check_queries(void) {
     uint32_t sum = 0;
     for (unsigned long i = 0; i <= bins; ++i) {
         reads = writes = 0;
-        CHECK(Prefix(arena, &tree, i) == sum);
+        CHECK(PrefixSum(arena, &tree, i) == sum);
         CHECK(!writes && reads <= 4 * levels);
         reads = 0;
-        CHECK(Count(arena, &tree, i, ULONG_MAX) == total - sum);
+        CHECK(RangeSum(arena, &tree, i, ULONG_MAX) == total - sum);
         CHECK(!writes && reads <= 8 * levels);
-        CHECK(Count(arena, &tree, i, i) == 0 && Count(arena, &tree, i, 0) == 0);
+        CHECK(RangeSum(arena, &tree, i, i) == 0 && RangeSum(arena, &tree, i, 0) == 0);
         if (i < bins) {
-            CHECK(Count(arena, &tree, i, i + 1) == frequencies[i]);
+            CHECK(RangeSum(arena, &tree, i, i + 1) == frequencies[i]);
             if (frequencies[i]) {
                 select_order(sum);
                 select_order(sum + frequencies[i] - 1);
@@ -93,7 +93,7 @@ static void check_queries(void) {
             sum += frequencies[i];
         }
     }
-    CHECK(sum == total && Prefix(arena, &tree, ULONG_MAX) == total);
+    CHECK(sum == total && PrefixSum(arena, &tree, ULONG_MAX) == total);
     select_order(0);
     select_order(total / 2);
     select_order(total);

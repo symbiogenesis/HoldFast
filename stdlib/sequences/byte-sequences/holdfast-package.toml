@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "byte-sequences"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Sequences.Order" = "Order.hf"
+"Sequences.PairedSort" = "PairedSort.hf"
+"Sequences.Search" = "Search.hf"
+
+[dependencies]
+ranges = "v1"

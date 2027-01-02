@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check [positions and divisors](../../stdlib/helpers/Bounds.hf) for all natural inputs."""
+"""Check [positions and divisors](../../stdlib/core/bounds/Bounds.hf) for all natural inputs."""
 
 import re
 import shutil
@@ -14,10 +14,10 @@ WORKSPACE = ROOT / "stdlib"
 
 def _bounds() -> None:
     with temporary_directory() as directory:
-        lock = directory / "helpers.lock"
-        packages.lock_package(ROOT, WORKSPACE, "helpers", "v1", lock)
+        lock = directory / "bounds.lock"
+        packages.lock_package(ROOT, WORKSPACE, "bounds", "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, WORKSPACE, lock)
-    gallina = modules["Math.Bounds"].gallina
+    gallina = modules["Core.Bounds"].gallina
     [module] = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
     exports = solver_ledger.math_exports(gallina)
 
@@ -125,13 +125,14 @@ Qed.
 
 def _refusals() -> None:
     with temporary_directory() as workspace:
-        shutil.copytree(WORKSPACE / "helpers", workspace / "helpers")
-        lock = workspace / "helpers.lock"
-        path = workspace / "helpers/Bounds.hf"
+        for package in ("values", "bounds"):
+            shutil.copytree(WORKSPACE / "core" / package, workspace / package)
+        lock = workspace / "bounds.lock"
+        path = workspace / "bounds/Bounds.hf"
         source = path.read_bytes()
         for old, new, site in (
-            (b"Vec<B, n> right", b"Vec<B, 1> right", b"At(right, index)"),
-            (b"Divide(value, NonZero(k))", b"Divide(value, k)", b"Divide(value, k)"),
+            (b"Vec<B, length> right", b"Vec<B, 1> right", b"At(right, index)"),
+            (b"Divide(dividend, NonZero(predecessor))", b"Divide(dividend, predecessor)", b"Divide(dividend, predecessor)"),
             (b"DivRem(17, NonZero(4)) == (3, 2)", b"DivRem(17, NonZero(4)) == (2, 3)", b"== (2, 3)"),
             (b"DivRem(15, NonZero(4))", b"DivRem(15, 5)", b"DivRem(15, 5)"),
             (b"DivCeil(17, NonZero(4)) == 4", b"DivCeil(17, NonZero(4)) == 3", b"DivCeil(17, NonZero(4)) == 3"),
@@ -140,7 +141,7 @@ def _refusals() -> None:
             mutant = source.replace(old, new)
             ensure(source != mutant, f"missing mutation target {old!r}")
             path.write_bytes(mutant)
-            packages.lock_package(ROOT, workspace, "helpers", "v1", lock)
+            packages.lock_package(ROOT, workspace, "bounds", "v1", lock)
             with raises(HoldFastError) as failure:
                 packages.checked_modules(ROOT, workspace, lock)
             error = failure.exception

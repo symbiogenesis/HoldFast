@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the [duplicate range](../../stdlib/cuts/Cuts.hf) as a client of the locked byte search."""
+"""Check the [duplicate range](../../stdlib/sequences/sorted-ranges/SortedRanges.hf) as a client of the locked byte search."""
 
 import re
 from dataclasses import replace
@@ -11,21 +11,21 @@ from toolchain.ast import HoldFastError
 
 _ROOT = TOOLS.parent
 _LIB = _ROOT / "stdlib"
-_CUTS = "Sequences.Cuts"
+_CUTS = "Sequences.SortedRanges"
 _SEARCH = "Sequences.Search"
 
 
 def _proofs(gallina: str) -> None:
     module, = re.findall(r"^Module (HoldFastPackage_\w+)\.$", gallina, re.MULTILINE)
     exports = solver_ledger.math_exports(gallina)
-    names = ["Matches_First", "Matches_End", "LowerBound", "UpperBound", "EqualRange", "CountEqual"]
+    names = ["IndexRange_First", "IndexRange_End", "LowerBound", "UpperBound", "EqualRange", "CountEqual"]
     for search, clauses in (("LowerBound", 3), ("UpperBound", 1), ("EqualRange", 2), ("CountEqual", 1)):
         names.extend(f"{search}_ensures_{i}" for i in range(clauses))
     aliases = [f"Import {module}."]
     for name in names:
         symbol, = [export for export in exports if export.endswith("_" + name)]
         aliases.append(f"Local Abbreviation {name} := {symbol}.")
-    proof = (_LIB / "cuts/Cuts.v").read_text(encoding="utf-8")
+    proof = (_LIB / "sequences/sorted-ranges/SortedRanges.v").read_text(encoding="utf-8")
     rocq_cache.replay_gallina("CheckedCuts", gallina, "\n".join([*aliases, proof]), expected_reports=3, audit_module=module)
 
 
@@ -44,7 +44,7 @@ static int check(unsigned char *bank, unsigned long n) {
         unsigned long upper_budget = q == 255 ? 0 : budget;
         reads = 0;
         if (UpperBound(bank, &keys, q) != end || reads > upper_budget) return 1;
-        struct holdfast_Matches run;
+        struct holdfast_IndexRange run;
         reads = 0;
         EqualRange(bank, &run, &keys, q);
         if (run.First != first || run.End != end || reads > budget + upper_budget) return 2;
@@ -78,7 +78,7 @@ int main(void) {
 
 
 def _cuts() -> None:
-    unit, gallina = lower_pair("cuts", _CUTS, _SEARCH, {"LowerBound": 2})
+    unit, gallina = lower_pair("sorted-ranges", _CUTS, _SEARCH, {"LowerBound": 2})
     _proofs(gallina)
     read = "return backing[s->cursor + idx];"
     ensure(unit.c_source.count(read) == 2, "expected a guarded span helper per module")
@@ -89,9 +89,9 @@ def _cuts() -> None:
 
 
 def _client() -> None:
-    search = (_LIB / "sequences/Search.hf").read_bytes()
-    cuts = (_LIB / "cuts/Cuts.hf").read_bytes()
-    guide = (_LIB / "cuts/README.md").read_text(encoding="utf-8")
+    search = (_LIB / "sequences/byte-sequences/Search.hf").read_bytes()
+    cuts = (_LIB / "sequences/sorted-ranges/SortedRanges.hf").read_bytes()
+    guide = (_LIB / "sequences/sorted-ranges/README.md").read_text(encoding="utf-8")
     client, = re.findall(r"```hf\n(.*?)```", guide, re.DOTALL)
     source = client.encode()
     with parser.cached_build(_ROOT) as compiled:
@@ -102,7 +102,7 @@ def _client() -> None:
         check(cuts, source)
         for old, new in (
             (b"if (key < 255u8)\n", b"if (key <= 255u8)\n"),
-            (b"return Matches(first, end);", b"return Matches(end, first);"),
+            (b"return IndexRange(first, end);", b"return IndexRange(end, first);"),
             (b"return run.End - run.First;", b"return run.First - run.End;"),
         ):
             ensure(cuts.count(old) == 1, f"missing fault site {old!r}")
@@ -114,7 +114,7 @@ def _client() -> None:
             check(cuts, unordered)
         error = failed.exception
         ensure(error.kind == "type" and "Client.Channels" in error.message
-               and b"Cuts.CountEqual" in unordered.splitlines()[error.line - 1], str(error))
+               and b"SortedRanges.CountEqual" in unordered.splitlines()[error.line - 1], str(error))
 
 
 def cases() -> list[Case]:

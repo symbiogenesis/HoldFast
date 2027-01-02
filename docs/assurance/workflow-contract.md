@@ -644,7 +644,7 @@ for both provider edits.
 | Edit | Expected result under the new lock |
 | --- | --- |
 | Remove only the sortedness premise from `Locate`. | Identify the missing premise at the call to `Search.LowerBound`. |
-| Switch to the other private comparison order in `PairedSort.Sort`. | Recheck the provider and replay the unchanged caller without added assumptions. |
+| Switch to the other private comparison order in `Sequences.PairedSort.Sort`. | Recheck the provider and replay the unchanged caller without added assumptions. |
 | Remove the strict prefix guarantee from `LowerBound`. | The caller can no longer [prove the first match](../tooling/elaboration-prototype.md#settings-table) even though the search body is unchanged. |
 
 Deliver a [late success](../language/core-design.md#typed-holes-and-invalidation)

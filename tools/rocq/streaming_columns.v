@@ -4,7 +4,7 @@ From Stdlib Require Import Lists.List NArith.NArith Arith.PeanoNat Lia.
 Require Import streaming_checksum streaming_schedule.
 
 (* Compress full 16-byte rows before applying the original
-   [chunk summary](../../stdlib/checksum/StreamingChecksum.hf). *)
+   [chunk summary](../../stdlib/sequences/checksum/StreamingChecksum.hf). *)
 Module StreamingColumns.
 Import StreamingChecksumModel StreamingSchedule ListNotations.
 

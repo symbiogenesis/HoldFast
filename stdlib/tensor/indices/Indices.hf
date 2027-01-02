@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Indices;
+
+/// Natural index expressions used in the graded core.
+public inductive Index
+{
+    Slot(Nat id);
+    Literal(Nat value);
+    Plus(Index left, Index right);
+    Times(Index left, Index right);
+}
+
+/// Interpret an index in the given environment.
+public definition Nat Eval(Fn(Nat) -> Nat env, Index index)
+    decreases index
+=> match (index)
+{
+    Slot(i) => env(i), Literal(n) => n, Plus(x, y) => Eval(env, x) + Eval(env, y), Times(x, y) => Eval(env, x) * Eval(env, y),
+};
+
+/// Fold constants or remove the additive identity.
+public definition Index Add(Index left, Index right) => match ((left, right))
+{
+    (Literal(x), Literal(y)) => Literal(x + y), (Literal(0), x) or(x, Literal(0)) => x, _ => Plus(left, right),
+};
+
+/// Fold constants and handle zero and unit factors.
+public definition Index Multiply(Index left, Index right) => match ((left, right))
+{
+    (Literal(x), Literal(y)) => Literal(x * y), (Literal(0), _) or(_, Literal(0)) => Literal(0), (Literal(1), x) or(x, Literal(1)) => x, _ => Times(left, right),
+};
+
+/// Simplify both operands before folding the parent.
+public definition Index Normalize(Index index)
+    decreases index
+=> match (index)
+{
+    Slot(i) => Slot(i), Literal(n) => Literal(n), Plus(x, y) => Add(Normalize(x), Normalize(y)), Times(x, y) => Multiply(Normalize(x), Normalize(y)),
+};
+
+/// Simplifying addition preserves its value.
+public lemma AddSound(Fn(Nat) -> Nat env, Index left, Index right)
+    ensures Eval(env, Add(left, right)) == Eval(env, left) + Eval(env, right)
+proof
+{
+    match (left)
+    {
+        Literal(0) => match (right)
+        {
+            Literal(y) => assert 0 + y == 0 + y;
+            _ => assert Eval(env, right) == 0 + Eval(env, right);
+        }
+        Literal(Succ(x)) => match (right)
+        {
+            Literal(y) => assert Succ(x) + y == Succ(x) + y;
+            _ => assert Eval(env, left) + Eval(env, right) == Eval(env, left) + Eval(env, right);
+        }
+        _ => match (right)
+        {
+            Literal(0) => assert Eval(env, left) == Eval(env, left) + 0;
+            _ => assert Eval(env, left) + Eval(env, right) == Eval(env, left) + Eval(env, right);
+        }
+    }
+}
+
+/// Simplifying multiplication preserves its value.
+public lemma MultiplySound(Fn(Nat) -> Nat env, Index left, Index right)
+    ensures Eval(env, Multiply(left, right)) == Eval(env, left) * Eval(env, right)
+proof
+{
+    match (left)
+    {
+        Literal(0) => match (right)
+        {
+            Literal(y) => assert 0 * y == 0 * y;
+            _ => assert 0 == 0 * Eval(env, right);
+        }
+        Literal(1) => match (right)
+        {
+            Literal(y) => assert 1 * y == 1 * y;
+            _ => assert Eval(env, right) == 1 * Eval(env, right);
+        }
+        Literal(Succ(Succ(x))) => match (right)
+        {
+            Literal(y) => assert Succ(Succ(x)) * y == Succ(Succ(x)) * y;
+            _ => assert Eval(env, left) * Eval(env, right) == Eval(env, left) * Eval(env, right);
+        }
+        _ => match (right)
+        {
+            Literal(0) => assert 0 == Eval(env, left) * 0;
+            Literal(1) => assert Eval(env, left) == Eval(env, left) * 1;
+            _ => assert Eval(env, left) * Eval(env, right) == Eval(env, left) * Eval(env, right);
+        }
+    }
+}
+
+/// Normalization preserves evaluation for every index and environment.
+public theorem NormalizeSound(Index index, Fn(Nat) -> Nat env)
+    decreases index
+    ensures Eval(env, Normalize(index)) == Eval(env, index)
+proof
+{
+    match (index)
+    {
+        Slot(i) => assert env(i) == env(i);
+        Literal(n) => assert n == n;
+        Plus(x, y) =>
+        {
+            calc
+            {
+                Eval(env, Add(Normalize(x), Normalize(y)));
+                == Eval(env, Normalize(x)) + Eval(env, Normalize(y)) by AddSound(env, Normalize(x), Normalize(y));
+                == Eval(env, x) + Eval(env, Normalize(y)) by NormalizeSound(x, env);
+                == Eval(env, x) + Eval(env, y) by NormalizeSound(y, env);
+            }
+        }
+        Times(x, y) =>
+        {
+            calc
+            {
+                Eval(env, Multiply(Normalize(x), Normalize(y)));
+                == Eval(env, Normalize(x)) * Eval(env, Normalize(y)) by MultiplySound(env, Normalize(x), Normalize(y));
+                == Eval(env, x) * Eval(env, Normalize(y)) by NormalizeSound(x, env);
+                == Eval(env, x) * Eval(env, y) by NormalizeSound(y, env);
+            }
+        }
+    }
+}
+
+/// Decide syntactic equality of two index trees.
+public definition bool Same(Index left, Index right)
+    decreases left
+=> match (left)
+{
+    Slot(x) => match (right)
+    {
+        Slot(y) => x == y, _ => false,
+    }, Literal(x) => match (right)
+    {
+        Literal(y) => x == y, _ => false,
+    }, Plus(x, y) => match (right)
+    {
+        Plus(a, b) => Same(x, a) && Same(y, b), _ => false,
+    }, Times(x, y) => match (right)
+    {
+        Times(a, b) => Same(x, a) && Same(y, b), _ => false,
+    },
+};
+
+/// Turn a successful comparison into equality evidence.
+public theorem SameSound(Index left, Index right)
+    requires Same(left, right)
+    decreases left
+    ensures left == right
+proof
+{
+    match (left)
+    {
+        Slot(x) => match (right)
+        {
+            Slot(y) =>
+            {
+                assert x == y;
+                assert Slot(x) == Slot(y);
+            }
+            _ => assert left == right;
+        }
+        Literal(x) => match (right)
+        {
+            Literal(y) =>
+            {
+                assert x == y;
+                assert Literal(x) == Literal(y);
+            }
+            _ => assert left == right;
+        }
+        Plus(x, y) => match (right)
+        {
+            Plus(a, b) =>
+            {
+                assert Same(x, a);
+                assert Same(y, b);
+                calc
+                {
+                    Plus(x, y);
+                    == Plus(a, y) by SameSound(x, a);
+                    == Plus(a, b) by SameSound(y, b);
+                }
+            }
+            _ => assert left == right;
+        }
+        Times(x, y) => match (right)
+        {
+            Times(a, b) =>
+            {
+                assert Same(x, a);
+                assert Same(y, b);
+                calc
+                {
+                    Times(x, y);
+                    == Times(a, y) by SameSound(x, a);
+                    == Times(a, b) by SameSound(y, b);
+                }
+            }
+            _ => assert left == right;
+        }
+    }
+}

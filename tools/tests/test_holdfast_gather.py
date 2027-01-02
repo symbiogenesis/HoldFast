@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check [vector selection](../../stdlib/selection/Selection.hf) at arbitrary lengths."""
+"""Check [vector selection](../../stdlib/sequences/selection/Selection.hf) at arbitrary lengths."""
 
 import shutil
 
@@ -8,7 +8,7 @@ from tests.test_holdfast_packages import _write
 from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
-SELECTION = TOOLS.parent / "stdlib/selection"
+SELECTION = TOOLS.parent / "stdlib/sequences/selection"
 
 
 def _gather() -> None:
@@ -34,7 +34,7 @@ def _gather() -> None:
     [gather] = [name for name in exports if name.endswith("_Gather")]
     [reverse] = [name for name in exports if name.endswith("_ReversePair")]
     [twice] = [name for name in exports if name.endswith("_ReverseTwice_ensures_1")]
-    module = elaborate.gallina_module_name("Math.Selection")
+    module = elaborate.gallina_module_name("Sequences.Selection")
     proof = f"""Import {module}.
 Lemma tabulate_at (A : Type) (m : nat) (i : holdfast_Fin m) :
   forall read, holdfast_At A m ({tabulate} A m read) i = read i.
@@ -65,7 +65,7 @@ def _client() -> None:
         client = _write(workspace, "broadcast", "v1", {"selection": "v1"}, "Client.Broadcast")
         (client / "module.hf").write_text("""module Client.Broadcast;
 
-import Math.Selection;
+import Sequences.Selection;
 
 public lemma Duplicate<T, ghost Nat n>(Vec<T, n> values, Fin<n> index)
     ensures Selection.Gather(values, Selection.Pair(index, index)) == Selection.Pair(At(values, index), At(values, index))

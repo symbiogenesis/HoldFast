@@ -64,7 +64,7 @@ Qed.
 Definition conversion : ltac:(let t := type of idx_conv_sound in exact t).
 Proof.
   intros x y same env. rewrite <- !evaluation.
-  apply hfConvert. now rewrite !normalization, same.
+  apply hfEqualNormalFormsPreserveValue. now rewrite !normalization, same.
 Qed.
 
 Definition comparator : ltac:(let t := type of idx_eqb_sound in exact t).
@@ -74,7 +74,7 @@ Qed.
 
 Definition checked_conversion : ltac:(let t := type of idx_convb_sound in exact t).
 Proof.
-  intros i j same env. rewrite <- !evaluation. apply hfCheck.
+  intros i j same env. rewrite <- !evaluation. apply hfSameNormalFormSound.
   now rewrite normal_forms.
 Qed.
 

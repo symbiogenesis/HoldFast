@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+module Sequences.Order;
+
+import Core.Ranges;
+
+/// Every index before the lower bound holds a strictly smaller key.
+public lemma BeforeCut(Fn(Nat) -> Nat keys, Nat query, Nat cut, Nat index)
+    requires forall (Nat j) when j < cut => keys(j) < query
+    requires index < cut
+    ensures keys(index) < query
+proof
+{
+    assert keys(index) < query;
+}
+
+/// If the cut points past the query, sortedness excludes every later key too.
+public lemma AfterGap(Fn(Nat) -> Nat keys, Nat length, Nat query, Nat cut, Nat index)
+    requires forall (Nat j, Nat k) when j <= k < length => keys(j) <= keys(k)
+    requires cut <= index
+    requires index < length
+    requires query < keys(cut)
+    ensures query < keys(index)
+proof
+{
+    assert keys(cut) <= keys(index);
+    assert query < keys(index);
+}
+
+/// Only indices below Length belong to the window.
+public record Window<T>(Nat Length, Fn(Nat) -> T Entry);
+
+/// Slice a sequence model at half-open endpoints.
+public definition Window<T> Slice<T>(Fn(Nat) -> T values, Nat start, Nat limit) => Window<T>(Ranges.Length(start, limit), offset => values(start + offset));
+
+/// Adding the slice length to a valid start recovers the exclusive limit.
+public lemma SliceLength<T>(Fn(Nat) -> T values, Nat start, Nat limit)
+    requires start <= limit
+    ensures start + Slice(values, start, limit).Length == limit
+proof by Ranges.StartPlusLength(start, limit);
+
+/// Every in-bounds slice access selects the original element at the shifted index.
+public lemma SliceIndex<T>(Fn(Nat) -> T values, Nat start, Nat limit, Nat length, Nat offset)
+    requires start <= limit
+    requires limit <= length
+    requires offset < Ranges.Length(start, limit)
+    ensures start + offset < length
+    ensures (let entry = Slice(values, start, limit).Entry in entry(offset)) == values(start + offset)
+proof
+{
+    assert start + offset < limit by Ranges.OffsetBound(start, limit, offset);
+    assert start + offset < length;
+    assert (let entry = Slice(values, start, limit).Entry in entry(offset)) == values(start + offset);
+}

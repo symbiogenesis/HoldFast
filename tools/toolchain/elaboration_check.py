@@ -41,12 +41,12 @@ TIMEOUT = 120
 EXAMPLES = {
     "authored-example": "examples/dependent.hf",
     "borrowed-word-count": "examples/word_count.hf",
-    "grid-arithmetic": "stdlib/arithmetic/Arithmetic.hf",
-    "modular-arithmetic": "stdlib/arithmetic/NumberTheory.hf",
+    "grid-arithmetic": "stdlib/math/arithmetic/Arithmetic.hf",
+    "modular-arithmetic": "stdlib/math/arithmetic/NumberTheory.hf",
     "quantified-prices": "examples/quantifiers.hf",
-    "measured-induction": "stdlib/arithmetic/Induction.hf",
+    "measured-induction": "stdlib/math/arithmetic/TriangularNumbers.hf",
     "lexicographic-induction": "examples/row_walk.hf",
-    "divisibility": "stdlib/divisibility/Divisibility.hf",
+    "divisibility": "stdlib/math/divisibility/Divisibility.hf",
 }
 
 

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Simulation;
+
+/// Iterate a transition from its initial state.
+public definition T Run<T>(Fn(T) -> T step, T initial, Nat count)
+    decreases count
+=> match (count)
+{
+    0 => initial, Succ(n) => step(Run<T>(step, initial, n)),
+};
+
+/// Two different state representations can stay related at every finite horizon.
+public theorem RunPreservesRelation<A, B>(Fn(A) -> A stepLeft, Fn(B) -> B stepRight, Fn(A, B) -> Prop related, A initialLeft, B initialRight, Nat count)
+    requires related(initialLeft, initialRight)
+    requires forall (A x, B y) when related(x, y) => related(stepLeft(x), stepRight(y))
+    decreases count
+    ensures related(Run<A>(stepLeft, initialLeft, count), Run<B>(stepRight, initialRight, count))
+proof
+{
+    match (count)
+    {
+        0 => assert related(initialLeft, initialRight);
+        Succ(n) =>
+        {
+            assert related(Run<A>(stepLeft, initialLeft, n), Run<B>(stepRight, initialRight, n)) by RunPreservesRelation<A, B>(stepLeft, stepRight, related, initialLeft, initialRight, n);
+            assert related(stepLeft(Run<A>(stepLeft, initialLeft, n)), stepRight(Run<B>(stepRight, initialRight, n)));
+        }
+    }
+}

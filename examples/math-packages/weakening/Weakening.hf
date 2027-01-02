@@ -36,8 +36,8 @@ proof
     {
         Substitution.Substitute<T>(0, second, Substitution.Substitute<T>(0, first, Renaming.Rename<T>(i => Succ(Succ(i)), term)));
         == Substitution.Substitute<T>(0, second, Substitution.Substitute<T>(0, first, Renaming.Rename<T>(i => Succ(i), Renaming.Rename<T>(i => Succ(i), term)))) by Twice<T>(term);
-        == Substitution.Substitute<T>(0, second, Renaming.Rename<T>(i => Succ(i), term)) by Substitution.Cancel<T>(0, first, Renaming.Rename<T>(i => Succ(i), term));
-        == term by Substitution.Cancel<T>(0, second, term);
+        == Substitution.Substitute<T>(0, second, Renaming.Rename<T>(i => Succ(i), term)) by Substitution.SubstituteAfterShift<T>(0, first, Renaming.Rename<T>(i => Succ(i), term));
+        == term by Substitution.SubstituteAfterShift<T>(0, second, term);
     }
 }
 

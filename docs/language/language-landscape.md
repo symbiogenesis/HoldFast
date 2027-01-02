@@ -38,7 +38,7 @@ HoldFast's [`proof {}`](reference.md#proof-mode) asks the checker to
 prove the sole postcondition. Intermediate steps remain explicit.
 Like [Lean's `calc`](https://lean-lang.org/theorem_proving_in_lean4/Quantifiers-and-Equality/),
 HoldFast's [`calc` block](reference.md#calculational-proofs) lets
-[`SplitTriangle`](../../stdlib/arithmetic/Induction.hf) write each intermediate term
+[`SumToAddition`](../../stdlib/math/arithmetic/TriangularNumbers.hf) write each intermediate term
 once. Each step starts with the relation and accepts the usual `by` proof.
 
 **Binding and transferring resources.** [Goose](https://github.com/aardappel/goose)
@@ -98,7 +98,7 @@ and requires the bindings to agree before the arm can use `seconds`.
 Valk's [indexed borrows](https://valk-lang.dev/docs/borrows) let one loop
 bind an element and its position. HoldFast's [indexed collection loop](loan-analysis.md#indexed-collection-iteration)
 exposes the index used by the iteration proof. In the
-[search client](../../stdlib/sequences/Search.hf),
+[search client](../../stdlib/sequences/byte-sequences/Search.hf),
 `foreach (in item, let i in keys)` returns the first matching position
 without maintaining a separate counter.
 

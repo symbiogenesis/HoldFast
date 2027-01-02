@@ -9,7 +9,7 @@ public theorem ExtraBoxes(Nat items, Nat size, Nat extra)
     ensures exists (Nat boxes, Nat loose) when loose < size => items + extra * size == boxes * size + loose
 proof
 {
-    let (q, r, _) = Divisibility.Division(items, size);
+    let (q, r, _) = Divisibility.EuclideanDivision(items, size);
     assert r < size;
     assert items == size * q + r;
     assert exists (Nat boxes, Nat loose) when loose < size => items + extra * size == boxes * size + loose by witness((q + extra, r));
@@ -22,6 +22,6 @@ public theorem DoubleOrder(Nat first, Nat second, Nat size)
     ensures exists (Nat boxes) => 2 * (first + second) == size * boxes
 proof
 {
-    let (total, _) = Divisibility.Add(size, first, second);
+    let (total, _) = Divisibility.DividesSum(size, first, second);
     assert exists (Nat boxes) => 2 * (first + second) == size * boxes by witness(2 * total);
 }

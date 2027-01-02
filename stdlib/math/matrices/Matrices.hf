@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Matrices;
+
+/// A matrix view indexed by its row and column types. Use Fin<n> for a bounded axis.
+public record Matrix<R, C, T>(Fn(R, C) -> T Entry);
+
+/// Read a cell using indices belonging to the two axes.
+public definition T Cell<R, C, T>(Matrix<R, C, T> matrix, R row, C column) => let read = matrix.Entry in read(row, column);
+
+/// Expose a rectangular vector of rows without flattening it.
+public definition Matrix<Fin<m>, Fin<n>, T> FromRows<T, ghost Nat m, ghost Nat n>(Vec<Vec<T, n>, m> data) => Matrix<Fin<m>, Fin<n>, T>((row, column) => At(At(data, row), column));
+
+/// Exchange the axes without visiting the entries.
+public definition Matrix<C, R, T> Transpose<R, C, T>(Matrix<R, C, T> matrix) => Matrix<C, R, T>((column, row) => Cell(matrix, row, column));
+
+/// Remap either axis. Selections can skip, repeat or reorder coordinates.
+public definition Matrix<I, J, T> Select<R, C, T, I, J>(Matrix<R, C, T> matrix, Fn(I) -> R rows, Fn(J) -> C columns) => Matrix<I, J, T>((row, column) => Cell(matrix, rows(row), columns(column)));
+
+/// Apply a conversion at each requested cell.
+public definition Matrix<R, C, U> Map<R, C, T, U>(Matrix<R, C, T> matrix, Fn(T) -> U convert) => Matrix<R, C, U>((row, column) => convert(Cell(matrix, row, column)));
+
+/// Fold a finite axis in ascending index order. The empty axis returns the seed.
+public definition S Fold<S>(Nat width, S seed, Fn(S, Fin<width>) -> S step)
+    decreases width
+=> (match (width) as n: Fn(Fn(S, Fin<n>) -> S advance) -> S
+{
+    0 => advance => seed, Succ(k) => advance => Fold<S>(k, advance(seed, FZero<k>()), (state, row) => advance(state, FSucc(row))),
+})(step);
+
+/// Fuse pairwise combination and reduction over a shared axis. Each requested cell takes k steps.
+public definition Matrix<R, C, S> Contract<R, C, A, B, S, ghost Nat k>(Matrix<R, Fin<k>, A> left, Matrix<Fin<k>, C, B> right, S seed, Fn(S, A, B) -> S step) => Matrix<R, C, S>((row, column) => Fold<S>(k, seed, (state, p) => step(state, Cell(left, row, p), Cell(right, p, column))));
+
+/// Ordinary natural-number matrix multiplication with an exact inner dimension.
+public definition Matrix<R, C, Nat> Multiply<R, C, ghost Nat k>(Matrix<R, Fin<k>, Nat> left, Matrix<Fin<k>, C, Nat> right) => Contract(left, right, 0, (sum, a, b) => sum + a * b);
+
+/// Transposing twice restores every cell without requiring function equality.
+public lemma TransposeTwice<R, C, T>(Matrix<R, C, T> matrix, R row, C column)
+    ensures Cell(Transpose(Transpose(matrix)), row, column) == Cell(matrix, row, column)
+proof {}
+
+/// Compose two independent selections into a single pair of index functions.
+public lemma SelectComposition<R, C, T, I, J, X, Y>(Matrix<R, C, T> matrix, Fn(I) -> R rows, Fn(J) -> C columns, Fn(X) -> I selectRows, Fn(Y) -> J selectColumns, X row, Y column)
+    ensures Cell(Select(Select(matrix, rows, columns), selectRows, selectColumns), row, column) == Cell(Select<R, C, T, X, Y>(matrix, x => rows(selectRows(x)), y => columns(selectColumns(y))), row, column)
+proof {}
+
+/// Fold conversions into the reduction. No converted intermediate matrices are necessary.
+public lemma ContractMappedInputs<R, C, A, B, U, V, S, ghost Nat k>(Matrix<R, Fin<k>, A> left, Matrix<Fin<k>, C, B> right, Fn(A) -> U mapLeft, Fn(B) -> V mapRight, S seed, Fn(S, U, V) -> S step, R row, C column)
+    ensures Cell(Contract(Map(left, mapLeft), Map(right, mapRight), seed, step), row, column) == Cell(Contract(left, right, seed, (s, a, b) => step(s, mapLeft(a), mapRight(b))), row, column)
+proof {}
+
+/// Transpose a contraction by swapping both inputs and the step's two element parameters.
+public lemma TransposeContract<R, C, A, B, S, ghost Nat k>(Matrix<R, Fin<k>, A> left, Matrix<Fin<k>, C, B> right, S seed, Fn(S, A, B) -> S step, R row, C column)
+    ensures Cell(Transpose(Contract(left, right, seed, step)), column, row) == Cell(Contract(Transpose(right), Transpose(left), seed, (s, b, a) => step(s, a, b)), column, row)
+proof {}
+
+/// A shared axis of length zero needs no row or column element.
+public lemma ContractEmptyAxis<R, C, A, B, S>(Matrix<R, Fin<0>, A> left, Matrix<Fin<0>, C, B> right, S seed, Fn(S, A, B) -> S step, R row, C column)
+    ensures Cell(Contract(left, right, seed, step), row, column) == seed
+proof {}
+
+/// Replacing each reduction step by a tick counts exactly one invocation per index.
+public theorem FoldStepCount(Nat width, Nat initial)
+    decreases width
+    ensures Fold<Nat>(width, initial, (state, row) => Succ(state)) == width + initial
+proof
+{
+    match (width)
+    {
+        0 => assert initial == 0 + initial;
+        Succ(k) =>
+        {
+            calc
+            {
+                Fold<Nat>(k, Succ(initial), (state, row) => Succ(state));
+                == k + Succ(initial) by FoldStepCount(k, Succ(initial));
+                == Succ(k) + initial;
+            }
+        }
+    }
+}

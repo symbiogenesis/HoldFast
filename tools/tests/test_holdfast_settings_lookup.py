@@ -14,7 +14,7 @@ from toolchain.ast import HoldFastError
 from toolchain.lookup_feedback import other_network
 
 _ROOT = TOOLS.parent
-_PROVIDER = Path("sequences")
+_PROVIDER = Path("byte-sequences")
 _CALLER = Path("settings")
 _SORT = _PROVIDER / "PairedSort.hf"
 _SEARCH = _PROVIDER / "Search.hf"
@@ -23,8 +23,8 @@ INDEPENDENT_CASES = True
 
 def _workspace(directory: str) -> Path:
     workspace = Path(directory) / "packages"
-    for package in ("common", "sequences"):
-        shutil.copytree(_ROOT / "stdlib" / package, workspace / package)
+    for package in (Path("core/ranges"), Path("sequences/byte-sequences")):
+        shutil.copytree(_ROOT / "stdlib" / package, workspace / package.name)
     shutil.copytree(_ROOT / "examples/math-packages/settings", workspace / "settings")
     return workspace
 
@@ -140,8 +140,8 @@ def _native() -> None:
         def lower(source: bytes) -> sync_lowering.LoweredModule:
             return sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
 
-        search = lower((_ROOT / "stdlib" / _SEARCH).read_bytes())
-        sort = (_ROOT / "stdlib" / _SORT).read_bytes()
+        search = lower((_ROOT / "stdlib/sequences" / _SEARCH).read_bytes())
+        sort = (_ROOT / "stdlib/sequences" / _SORT).read_bytes()
         networks = (lower(sort), lower(other_network(sort)))
 
     _check_scratch(search.c_source, {"LowerBound": 5, "BinarySearch": 3, "Find": 3, "Any": 1, "All": 3})

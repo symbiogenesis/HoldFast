@@ -37,7 +37,7 @@ def _composition() -> None:
         "lookup_cut_backed_hit", "lookup_cut_backed_miss",
     ], "missing public lookup proof")
     providers = cast("dict[str, dict[str, object]]", evidence["providers"])
-    ensure(providers["Left"]["sort_sha256"] == file_sha256(TOOLS.parent / "stdlib" / _SORT),
+    ensure(providers["Left"]["sort_sha256"] == file_sha256(TOOLS.parent / "stdlib/sequences" / _SORT),
            "baseline provider did not use the library sort")
     links = cast("dict[str, object]", evidence["host_links"])
     ensure(links["endpoint"] == "host-native-development", "unexpected native endpoint")
@@ -49,7 +49,7 @@ def _composition() -> None:
     before, after = (cast("dict[str, dict[str, str]]", link["objects"]) for link in (left, right))
     for module in ("Client.Resolve", "Sequences.Search", "Settings.Lookup"):
         ensure(before[module] == after[module], f"{module} changed across the two links")
-    ensure(before["PairedSort"]["object_sha256"] != after["PairedSort"]["object_sha256"],
+    ensure(before["Sequences.PairedSort"]["object_sha256"] != after["Sequences.PairedSort"]["object_sha256"],
            "expected two different network objects")
     for link in (left, right):
         calls = cast("dict[str, dict[str, list[int]]]", link["linked_call_destinations"])
@@ -114,7 +114,7 @@ def _represented_controls() -> None:
         ensure("incomplete settings call graph" in str(unresolved.exception),
                f"missing declaration binding went unreported: {unresolved.exception}")
         changed = dict(closure.sources)
-        changed["PairedSort"] += b"\n"
+        changed["Sequences.PairedSort"] += b"\n"
         with raises(ValueError) as stale:
             stable_lookup_native.lower(changed, modules, nav)
         ensure("stale settings module" in str(stale.exception), str(stale.exception))
@@ -211,7 +211,7 @@ def _controls() -> None:
         for path, clause, target in (
             (_SORT, b"Span.StablePairs", b"Span.StablePairs"),
             (_SORT, order, order),
-            (Path("sequences/Search.hf"), b"i < result => keys[i] < key", b"i < result => keys[i] < query"),
+            (Path("byte-sequences/Search.hf"), b"i < result => keys[i] < key", b"i < result => keys[i] < query"),
         ):
             provider = workspace / path
             content = provider.read_bytes()

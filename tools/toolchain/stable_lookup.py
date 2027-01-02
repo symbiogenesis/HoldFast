@@ -71,12 +71,12 @@ def qualify(root: Path) -> dict[str, object]:
     evidence: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory() as directory:
         workspace = Path(directory) / "packages"
-        for package in ("common", "sequences"):
-            shutil.copytree(root / "stdlib" / package, workspace / package)
-        for package in ("settings/v2", "settings-caller"):
-            shutil.copytree(root / "examples/math-packages" / package, workspace / package)
+        for package in (Path("core/ranges"), Path("sequences/byte-sequences")):
+            shutil.copytree(root / "stdlib" / package, workspace / package.name)
+        for client in ("settings/v2", "settings-caller"):
+            shutil.copytree(root / "examples/math-packages" / client, workspace / client)
         lock = Path(directory) / "client.lock"
-        sort = workspace / "sequences/PairedSort.hf"
+        sort = workspace / "byte-sequences/PairedSort.hf"
         fixed = (workspace / "settings-caller/Resolve.hf").read_bytes()
         trial = stable_lookup_link.Trial(Path(directory), fixtures, driver)
         for variant in ("Left", "Right"):
@@ -106,9 +106,9 @@ def qualify(root: Path) -> dict[str, object]:
             evidence[variant] = {
                 "lock_sha256": sha256_bytes(raw),
                 "instance": closure.scopes["Settings.Lookup"].instance,
-                "sort_sha256": sha256_bytes(closure.sources["PairedSort"]),
+                "sort_sha256": sha256_bytes(closure.sources["Sequences.PairedSort"]),
                 "provider_proofs": {name: sha256_bytes(modules[name].gallina.encode())
-                                    for name in ("PairedSort", "Settings.Lookup", "Sequences.Search")},
+                                    for name in ("Sequences.PairedSort", "Settings.Lookup", "Sequences.Search")},
                 "binding_sha256": sha256_bytes(binding),
                 "runtime": stable_lookup_native.replay(fixtures, lowered, driver),
                 "link": trial.link(lowered, variant),

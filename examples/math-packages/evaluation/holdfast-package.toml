@@ -10,6 +10,6 @@ inputs = []
 
 [dependencies]
 erasure = "v1"
-graded-eval = "v1"
+graded-evaluation = "v1"
 renaming = "v1"
 weakening = "v1"

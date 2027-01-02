@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module Booking.Slots;
 
-import Math.Common as Range;
+import Core.Ranges as Range;
 
 private definition bool OpenAt(Nat hour) => Range.Contains(9, 17, hour);
 

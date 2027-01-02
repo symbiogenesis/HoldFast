@@ -29,7 +29,7 @@ def _domains() -> None:
 
 
 def _clients() -> None:
-    library = (ROOT / "stdlib/simulation/Simulation.hf").read_bytes()
+    library = (ROOT / "stdlib/math/simulation/Simulation.hf").read_bytes()
     cursor = (ROOT / "examples/math-packages/cursor/Offset.hf").read_bytes()
     with parser.cached_build(ROOT) as compiled:
         def check(provider: bytes, client: bytes) -> None:
@@ -41,8 +41,8 @@ def _clients() -> None:
               .replace(b"Simulation.", b"Sim."))
         for old, new in (
             (b"cursor.Offset + 1", b"cursor.Offset + 2"),
-            (b"Preserve<Nat, Cursor>", b"Preserve<Cursor, Nat>"),
-            (b"Preserve<Nat, Cursor>", b"Preserve<Nat>"),
+            (b"RunPreservesRelation<Nat, Cursor>", b"RunPreservesRelation<Cursor, Nat>"),
+            (b"RunPreservesRelation<Nat, Cursor>", b"RunPreservesRelation<Nat>"),
             (b"base + offset, Cursor(base, offset), count", b"base + offset, Cursor(base, offset + 1), count"),
         ):
             ensure(old in cursor, str(old))
@@ -70,7 +70,7 @@ def _locked() -> None:
                and not report.coverage["assumptions"], f"simulation replay failed: {report.violations}")
         checked = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
-        ensure(checked == {("Math.Simulation", "Preserve"), ("Cursor.Offset", "Agreement")}, str(checked))
+        ensure(checked == {("Math.Simulation", "RunPreservesRelation"), ("Cursor.Offset", "Agreement")}, str(checked))
 
 
 def cases() -> list[Case]:

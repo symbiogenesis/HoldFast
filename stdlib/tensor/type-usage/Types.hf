@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Types;
+
+import Math.Chains;
+
+import Graded.Demands;
+
+import Tensor.Indices;
+
+import Tensor.IndexUsage;
+
+/// Graded types with index expressions in vector lengths.
+public inductive Shape
+{
+    Natural;
+    Boolean;
+    Vector(Shape element, Indices.Index length);
+    Boxed(Nat uses, Shape contents);
+    Arrow(Nat uses, Shape input, Shape output);
+}
+
+/// Count references in types, independently of the computation grades.
+public definition Chains.Chain<Nat> Demand(Nat width, Shape shape)
+    decreases shape
+=> match (shape)
+{
+    {Natural, Boolean} => Demands.Zeros(width), Vector(item, length) => Demands.Sum(Demand(width, item), IndexUsage.Count(width, length)), Boxed(_, item) => Demand(width, item), Arrow(_, input, output) => Demands.Sum(Demand(width, input), Demand(width, output)),
+};
+
+/// Substitute a dimension expression throughout a graded type.
+public definition Shape Replace(Nat slot, Indices.Index value, Shape shape)
+    decreases shape
+=> match (shape)
+{
+    Natural => Natural(), Boolean => Boolean(), Vector(item, length) => Vector(Replace(slot, value, item), IndexUsage.Substitute(slot, value, length)), Boxed(q, item) => Boxed(q, Replace(slot, value, item)), Arrow(q, input, output) => Arrow(q, Replace(slot, value, input), Replace(slot, value, output)),
+};
+
+/// Counting type uses preserves the width of the context.
+public theorem DemandSize(Nat width, Shape shape)
+    decreases shape
+    ensures Demands.Size(Demand(width, shape)) == width
+proof
+{
+    match (shape)
+    {
+        Natural => assert Demands.Size(Demands.Zeros(width)) == width by Demands.ZerosSize(width);
+        Boolean => assert Demands.Size(Demands.Zeros(width)) == width by Demands.ZerosSize(width);
+        Vector(item, length) =>
+        {
+            assert Demands.Size(Demand(width, item)) == width by DemandSize(width, item);
+            assert Demands.Size(IndexUsage.Count(width, length)) == width by IndexUsage.CountSize(width, length);
+            assert Demands.Size(Demands.Sum(Demand(width, item), IndexUsage.Count(width, length))) == Demands.Size(Demand(width, item)) by Demands.SumSize(Demand(width, item), IndexUsage.Count(width, length));
+        }
+        Boxed(_, item) => assert Demands.Size(Demand(width, item)) == width by DemandSize(width, item);
+        Arrow(_, input, output) =>
+        {
+            assert Demands.Size(Demand(width, input)) == width by DemandSize(width, input);
+            assert Demands.Size(Demand(width, output)) == width by DemandSize(width, output);
+            assert Demands.Size(Demands.Sum(Demand(width, input), Demand(width, output))) == Demands.Size(Demand(width, input)) by Demands.SumSize(Demand(width, input), Demand(width, output));
+        }
+    }
+}
+
+/// Zero demand at a tracked slot permits omitting substitution in the entire type.
+public theorem SkipType(Nat width, Nat slot, Shape shape, Indices.Index value)
+    requires slot < width
+    requires Demands.Coordinate(Demand(width, shape), slot) == 0
+    decreases shape
+    ensures Replace(slot, value, shape) == shape
+proof
+{
+    match (shape)
+    {
+        Natural => assert Natural() == Natural();
+        Boolean => assert Boolean() == Boolean();
+        Vector(item, length) =>
+        {
+            assert Demands.Size(Demand(width, item)) == width by DemandSize(width, item);
+            assert Demands.Size(IndexUsage.Count(width, length)) == width by IndexUsage.CountSize(width, length);
+            assert Demands.Coordinate(Demand(width, item), slot) + Demands.Coordinate(IndexUsage.Count(width, length), slot) == 0 by IndexUsage.UnusedParts(Demand(width, item), IndexUsage.Count(width, length), slot);
+            assert Demands.Coordinate(Demand(width, item), slot) == 0;
+            assert Demands.Coordinate(IndexUsage.Count(width, length), slot) == 0;
+            assert Replace(slot, value, item) == item by SkipType(width, slot, item, value);
+            assert IndexUsage.Substitute(slot, value, length) == length by IndexUsage.SkipUnused(width, slot, length, value);
+        }
+        Boxed(_, item) => assert Replace(slot, value, item) == item by SkipType(width, slot, item, value);
+        Arrow(_, input, output) =>
+        {
+            assert Demands.Size(Demand(width, input)) == width by DemandSize(width, input);
+            assert Demands.Size(Demand(width, output)) == width by DemandSize(width, output);
+            assert Demands.Coordinate(Demand(width, input), slot) + Demands.Coordinate(Demand(width, output), slot) == 0 by IndexUsage.UnusedParts(Demand(width, input), Demand(width, output), slot);
+            assert Demands.Coordinate(Demand(width, input), slot) == 0;
+            assert Demands.Coordinate(Demand(width, output), slot) == 0;
+            assert Replace(slot, value, input) == input by SkipType(width, slot, input, value);
+            assert Replace(slot, value, output) == output by SkipType(width, slot, output, value);
+        }
+    }
+}
+
+/// A zero computation grade still permits a type dependency on the vector length.
+public theorem TypeOnly(Indices.Index value)
+    ensures Replace(1, value, Arrow(0, Boxed(0, Vector(Natural(), Indices.Slot(1))), Boolean())) == Arrow(0, Boxed(0, Vector(Natural(), value)), Boolean())
+proof {}

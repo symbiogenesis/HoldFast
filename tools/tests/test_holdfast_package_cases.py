@@ -398,59 +398,59 @@ def _claim_identity() -> None:
     with temporary_directory(prefix="holdfast-case-claims-") as directory:
         manifest = directory / "arithmetic.toml"
         source = directory / "arithmetic.hf"
-        shutil.copyfile(ROOT / "stdlib/arithmetic/Arithmetic.hf", source)
+        shutil.copyfile(ROOT / "stdlib/math/arithmetic/Arithmetic.hf", source)
         text = """schema = 1
 [[case]]
 name = "claims"
 kind = "replay"
 source = "arithmetic.hf"
-required_claims = ["Arithmetic.RecoverOffset", "Arithmetic.Offset"]
+required_claims = ["Math.Arithmetic.RecoverOffset", "Math.Arithmetic.Offset"]
 """
         manifest.write_text(text, encoding="utf-8")
         baseline = directory / "baseline.json"
         report = package_selection.run(ROOT, manifest, save_baseline=baseline)
         case, = cast("list[dict[str, object]]", report["cases"])
         digests = cast("dict[str, str]", case["claim_sha256"])
-        ensure(set(digests) == {"Arithmetic.RecoverOffset", "Arithmetic.Offset"}, str(digests))
-        pin = 'claim_sha256 = { "Arithmetic.Offset" = "' + digests["Arithmetic.Offset"] + '" }\n'
+        ensure(set(digests) == {"Math.Arithmetic.RecoverOffset", "Math.Arithmetic.Offset"}, str(digests))
+        pin = 'claim_sha256 = { "Math.Arithmetic.Offset" = "' + digests["Math.Arithmetic.Offset"] + '" }\n'
         manifest.write_text(text + pin, encoding="utf-8")
         selected = package_selection.run(ROOT, manifest, affected=baseline)
         ensure(len(cast("list[object]", selected["cases"])) == 1, str(selected))
         manifest.write_text(text.replace("RecoverOffset", "Missing"), encoding="utf-8")
         with raises(ValueError) as missing:
             package_cases.run_manifest(ROOT, manifest)
-        ensure("Arithmetic.Missing" in str(missing.exception), str(missing.exception))
+        ensure("Math.Arithmetic.Missing" in str(missing.exception), str(missing.exception))
         manifest.write_text(text + pin, encoding="utf-8")
         source.write_text(source.read_text(encoding="utf-8").replace("ensures result <", "ensures result <="),
                           encoding="utf-8")
         with raises(ValueError) as changed:
             package_cases.run_manifest(ROOT, manifest)
-        ensure("statement changed for Arithmetic.Offset" in str(changed.exception), str(changed.exception))
+        ensure("statement changed for Math.Arithmetic.Offset" in str(changed.exception), str(changed.exception))
 
 
 def _client_isolation() -> None:
     with temporary_directory(prefix="holdfast-test-client-") as workspace:
         lookup_feedback._stage(ROOT, workspace)
-        production = workspace / "sequences.lock"
+        production = workspace / "byte-sequences.lock"
         client = workspace / lookup_feedback.LOCK
-        frozen = packages.lock_package(ROOT, workspace, "sequences", "v1", production)
+        frozen = packages.lock_package(ROOT, workspace, "byte-sequences", "v1", production)
         packages.lock_package(ROOT, workspace, "settings", "v1", client)
         manifest = workspace / lookup_feedback.MANIFEST
         text = manifest.read_text(encoding="utf-8")
-        text += 'production_lock = "sequences.lock"\n'
+        text += 'production_lock = "byte-sequences.lock"\n'
         manifest.write_text(text, encoding="utf-8")
         baseline = workspace / "passed.json"
         result = package_selection.run(ROOT, manifest, save_baseline=baseline)
         _, replay = cast("list[dict[str, object]]", result["cases"])
         ensure(replay["production_lock_sha256"] == frozen["lock_sha256"], str(replay))
         hashes = cast("dict[str, str]", replay["production_c_sha256"])
-        ensure(set(hashes) == {"Sequences.Search", "PairedSort"}
+        ensure(set(hashes) == {"Sequences.Search", "Sequences.PairedSort"}
                and replay["kernel_assumptions"] == [], str(replay))
 
         def run() -> None:
             package_cases.run_manifest(ROOT, manifest, names=("lookup-proof",))
 
-        manifest.write_text(text.replace("sequences.lock", lookup_feedback.LOCK), encoding="utf-8")
+        manifest.write_text(text.replace("byte-sequences.lock", lookup_feedback.LOCK), encoding="utf-8")
         preview = package_selection.run(ROOT, manifest, affected=baseline, list_only=True)
         _, plan = cast("list[dict[str, object]]", preview["selection"])
         ensure(plan["rerun"] is True and "production_lock" in str(plan["reason"]), str(plan))

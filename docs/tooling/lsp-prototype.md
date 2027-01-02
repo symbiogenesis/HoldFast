@@ -507,12 +507,12 @@ python3 tools/run.py holdfast-parser lock-package . slices v1 --output slices.lo
 python3 tools/run.py holdfast-lsp --package-definition . slices.lock
 ```
 
-1. In `SliceIndex`, change `Common.OffsetBound(start, limit, offset)` to
+1. In `SliceIndex`, change `Ranges.OffsetBound(start, limit, offset)` to
    `?bound`. Hover anywhere on the hole to see the expected comparison and
    hypotheses at that calculation step.
 2. At the question mark, send the [versioned proof request](#mathematical-proof-hover)
    with `candidates` set to
-   `["Common.OffsetBound(start, limit, offset)", "Common.OffsetBound(start, limit, size)"]`.
+   `["Ranges.OffsetBound(start, limit, offset)", "Ranges.OffsetBound(start, limit, size)"]`.
    The first proof fits. The second needs a bound on `size` that the caller
    only has for `offset`. Both observations leave the goal unresolved.
 3. To recover the original proof, request a quick fix with an empty selection

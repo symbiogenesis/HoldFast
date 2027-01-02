@@ -16,9 +16,9 @@ def _linked_laws() -> None:
         packages.lock_package(ROOT, ROOT, "slices", "v1", lock)
         _, _, modules = packages.checked_modules(ROOT, ROOT, lock, linked_proofs=True)
         client = modules["Client.Slices"]
-        ensure(client.proof_unit is not None and client.proof_unit.dependencies == ("Math.Common",),
+        ensure(client.proof_unit is not None and client.proof_unit.dependencies == ("Core.Ranges",),
                "the slice client lost its locked provider")
-        for name in ("OffsetBound", "Before", "SplitLength", "InIntersection", "EmptyLength"):
+        for name in ("OffsetBound", "LessThanViaUpperBound", "SplitLength", "InIntersection", "EmptyLength"):
             ensure(f"_{name}" in client.gallina, f"the client did not apply {name}")
         report = assurance_presets.evaluate_package_assurance(
             ROOT, ROOT, lock, assurance_presets.parse_policy({"preset": "safe"}),
@@ -27,8 +27,8 @@ def _linked_laws() -> None:
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
                and not report.coverage["assumptions"], f"common laws lacked kernel evidence: {report.violations}")
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
-        expected = {"InRange", "LengthEnd", "EmptyLength", "SplitLength", "OffsetBound", "InIntersection",
-                    "LessThan", "Reflexive", "Transitive", "Total", "Antisymmetric", "Before", "Ordered", "Reversed",
+        expected = {"InRange", "StartPlusLength", "EmptyLength", "SplitLength", "OffsetBound", "InIntersection",
+                    "LessThan", "Reflexive", "Transitive", "Total", "Antisymmetric", "LessThanViaUpperBound", "MinMaxOrdered", "MinMaxReversed",
                     "SliceIndex", "PrefixMiss", "SplitSlice", "WindowEdges"}
         ensure(expected <= proved, f"missing kernel proofs: {sorted(expected - proved)}")
 
@@ -36,10 +36,10 @@ def _linked_laws() -> None:
 def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        shutil.copytree(ROOT / "stdlib/common", workspace / "common")
+        shutil.copytree(ROOT / "stdlib/core/ranges", workspace / "ranges")
         shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
         lock = directory / "slices.lock"
-        provider = workspace / "common/Common.hf"
+        provider = workspace / "ranges/Ranges.hf"
         client = workspace / "slices/Slices.hf"
         laws = provider.read_bytes()
         caller = client.read_bytes()
@@ -56,17 +56,17 @@ def _refusals() -> None:
             ensure(failure.exception.kind == "type" and module in failure.exception.message,
                    f"wrong refusal for {module}: {failure.exception}")
 
-        refuse("Math.Common")
-        provider.write_bytes(laws.replace(b"if (a <= b) b", b"if (a <= b) a", 1))
-        refuse("Math.Common")
-        provider.write_bytes(laws.replace(b"requires b <= a", b"", 1))
-        refuse("Math.Common")
+        refuse("Core.Ranges")
+        provider.write_bytes(laws.replace(b"if (left <= right) right", b"if (left <= right) left", 1))
+        refuse("Core.Ranges")
+        provider.write_bytes(laws.replace(b"requires right <= left", b"", 1))
+        refuse("Core.Ranges")
         provider.write_bytes(laws)
         for old, new in (
-            (b"offset < Common.Length", b"offset <= Common.Length"),
+            (b"offset < Ranges.Length", b"offset <= Ranges.Length"),
             (b"pivot < query", b"pivot <= query"),
             (b"cut <= start + count", b"cut <= start + count + 1"),
-            (b"Common.IntersectionLength(1, 7, 7, 9) == 0", b"Common.IntersectionLength(1, 7, 7, 9) == 1"),
+            (b"Ranges.IntersectionLength(1, 7, 7, 9) == 0", b"Ranges.IntersectionLength(1, 7, 7, 9) == 1"),
         ):
             client.write_bytes(caller.replace(old, new))
             refuse("Client.Slices")

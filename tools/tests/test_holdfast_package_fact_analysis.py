@@ -73,8 +73,8 @@ def _bookings() -> None:
         status, output, errors = _cli(ROOT, lock, "--human", module="Booking.Slots", entry="Fits")
         ensure(status == 0 and not errors, errors)
         ensure([line.partition("  bytes ")[0] for line in output.splitlines()[-4:]] == [
-            "Booking.Slots.Fits", "  -> OpenAt", "    -> Math.Common.Contains (public import)",
-            "  -> Math.Common.Length (public import)",
+            "Booking.Slots.Fits", "  -> OpenAt", "    -> Core.Ranges.Contains (public import)",
+            "  -> Core.Ranges.Length (public import)",
         ], f"expected one indirect import and one direct import: {output}")
 
 

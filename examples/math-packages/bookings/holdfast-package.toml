@@ -9,4 +9,4 @@ inputs = []
 "Booking.Slots" = "Slots.hf"
 
 [dependencies]
-common = "v1"
+ranges = "v1"

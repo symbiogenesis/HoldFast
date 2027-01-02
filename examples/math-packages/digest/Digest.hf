@@ -1,41 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 module Stream.Digest;
 
-import Math.Chunks;
+import Math.Chains;
 
 /// The rolling byte checksum with reduction after the multiply and add.
 public definition Nat Step(Nat state, Nat octet) => ((state * 31) % 256 + octet) % 256;
 
 /// Process one chunk from an arbitrary state.
-public definition Nat Update(Nat state, Chunks.Chain<Nat> chunk) => Chunks.Fold<Nat, Nat>(Step, state, chunk);
+public definition Nat Update(Nat state, Chains.Chain<Nat> chunk) => Chains.Fold<Nat, Nat>(Step, state, chunk);
 
 /// Empty chunks leave the checksum unchanged.
 public theorem EmptyUpdate(Nat state)
-    ensures Update(state, Chunks.Empty<Nat>()) == state
+    ensures Update(state, Chains.Empty<Nat>()) == state
 proof
 {
-    assert Update(state, Chunks.Empty<Nat>()) == state;
+    assert Update(state, Chains.Empty<Nat>()) == state;
 }
 
 /// Replaying a prefix and all later chunks agrees with continuing its checksum.
-public theorem PreserveHistory(Nat seed, Nat state, Chunks.Chain<Nat> history, Chunks.Chain<Chunks.Chain<Nat>> chunks)
+public theorem PreserveHistory(Nat seed, Nat state, Chains.Chain<Nat> history, Chains.Chain<Chains.Chain<Nat>> chunks)
     requires state == Update(seed, history)
-    ensures Chunks.Fold<Nat, Chunks.Chain<Nat>>(Update, state, chunks) == Update(seed, Chunks.Append<Nat>(history, Chunks.Flatten<Nat>(chunks)))
+    ensures Chains.Fold<Nat, Chains.Chain<Nat>>(Update, state, chunks) == Update(seed, Chains.Append<Nat>(history, Chains.Flatten<Nat>(chunks)))
 proof
 {
     calc
     {
-        Chunks.Fold<Nat, Chunks.Chain<Nat>>(Update, state, chunks);
-        == Update(state, Chunks.Flatten<Nat>(chunks)) by Chunks.Partition<Nat, Nat>(Step, state, chunks);
-        == Update(Update(seed, history), Chunks.Flatten<Nat>(chunks));
-        == Update(seed, Chunks.Append<Nat>(history, Chunks.Flatten<Nat>(chunks))) by Chunks.Resume<Nat, Nat>(Step, seed, history, Chunks.Flatten<Nat>(chunks));
+        Chains.Fold<Nat, Chains.Chain<Nat>>(Update, state, chunks);
+        == Update(state, Chains.Flatten<Nat>(chunks)) by Chains.FoldFlatten<Nat, Nat>(Step, state, chunks);
+        == Update(Update(seed, history), Chains.Flatten<Nat>(chunks));
+        == Update(seed, Chains.Append<Nat>(history, Chains.Flatten<Nat>(chunks))) by Chains.FoldAppend<Nat, Nat>(Step, seed, history, Chains.Flatten<Nat>(chunks));
     }
 }
 
 /// Exercise wraparound and the order of the bytes.
 public theorem OrderedSample()
-    ensures Update(255, Chunks.Link<Nat>(2, Chunks.Link<Nat>(3, Chunks.Empty<Nat>()))) == 128
+    ensures Update(255, Chains.Link<Nat>(2, Chains.Link<Nat>(3, Chains.Empty<Nat>()))) == 128
 proof
 {
-    assert Update(255, Chunks.Link<Nat>(2, Chunks.Link<Nat>(3, Chunks.Empty<Nat>()))) == 128;
+    assert Update(255, Chains.Link<Nat>(2, Chains.Link<Nat>(3, Chains.Empty<Nat>()))) == 128;
 }

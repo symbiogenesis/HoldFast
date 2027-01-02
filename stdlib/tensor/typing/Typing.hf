@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tensor.Typing;
+
+import Math.Chains;
+
+import Graded.Demands;
+
+import Tensor.Indices;
+
+import Tensor.Types;
+
+import Tensor.IndexUsage;
+
+/// The computation-demand projection of a typing derivation.
+public inductive Cost
+{
+    Free;
+    Read(Nat slot);
+    Both(Cost first, Cost second);
+    Repeat(Nat uses, Cost part);
+    Abstract(Cost body);
+}
+
+/// Remove a local demand after checking the body in the extended context.
+public definition Chains.Chain<Nat> Outer(Chains.Chain<Nat> row) => match (row)
+{
+    Chains.Empty => Chains.Empty<Nat>(), Chains.Link(_, rest) => rest,
+};
+
+/// Replay the projection at the given number of term variables.
+public definition Chains.Chain<Nat> Compute(Nat width, Cost cost)
+    decreases cost
+=> match (cost)
+{
+    Free => Demands.Zeros(width), Read(i) => Demands.Basis(width, i), Both(x, y) => Demands.Sum(Compute(width, x), Compute(width, y)), Repeat(q, x) => Demands.Scale(q, Compute(width, x)), Abstract(x) => Outer(Compute(Succ(width), x)),
+};
+
+/// Removing a slot from an empty projection preserves the empty row.
+public definition Nat Shorter(Nat width) => match (width)
+{
+    0 => 0, Succ(n) => n,
+};
+
+/// Dropping a local leaves one entry for every outer variable.
+public lemma OuterWidth(Chains.Chain<Nat> row)
+    ensures Demands.Size(Outer(row)) == Shorter(Demands.Size(row))
+proof
+{
+    match (row)
+    {
+        Chains.Empty => assert 0 == 0;
+        Chains.Link(q, rest) => assert Demands.Size(rest) == Demands.Size(rest);
+    }
+}
+
+/// Each typing rule maintains the context width, including under nested binders.
+public theorem Width(Nat width, Cost cost)
+    decreases cost
+    ensures Demands.Size(Compute(width, cost)) == width
+proof
+{
+    match (cost)
+    {
+        Free => assert Demands.Size(Demands.Zeros(width)) == width by Demands.ZerosSize(width);
+        Read(i) => assert Demands.Size(Demands.Basis(width, i)) == width by Demands.BasisSize(width, i);
+        Both(x, y) =>
+        {
+            assert Demands.Size(Compute(width, x)) == width by Width(width, x);
+            assert Demands.Size(Compute(width, y)) == width by Width(width, y);
+            assert Demands.Size(Demands.Sum(Compute(width, x), Compute(width, y))) == Demands.Size(Compute(width, x)) by Demands.SumSize(Compute(width, x), Compute(width, y));
+        }
+        Repeat(q, x) =>
+        {
+            assert Demands.Size(Compute(width, x)) == width by Width(width, x);
+            assert Demands.Size(Demands.Scale(q, Compute(width, x))) == Demands.Size(Compute(width, x)) by Demands.ScaleSize(q, Compute(width, x));
+        }
+        Abstract(x) =>
+        {
+            assert Demands.Size(Compute(Succ(width), x)) == Succ(width) by Width(Succ(width), x);
+            assert Demands.Size(Outer(Compute(Succ(width), x))) == Shorter(Demands.Size(Compute(Succ(width), x))) by OuterWidth(Compute(Succ(width), x));
+            assert Shorter(Demands.Size(Compute(Succ(width), x))) == Shorter(Succ(width));
+        }
+    }
+}
+
+/// Adding one to the length carries the tail's entire type demand.
+public theorem ConsDemand(Nat width, Types.Shape item, Indices.Index length)
+    ensures Types.Demand(width, Types.Vector(item, Indices.Plus(Indices.Literal(1), length))) == Types.Demand(width, Types.Vector(item, length))
+proof
+{
+    let row = IndexUsage.Count(width, length);
+    assert Demands.Size(row) == width by IndexUsage.CountSize(width, length);
+    assert Demands.Sum(Demands.Zeros(Demands.Size(row)), row) == row by Demands.ZeroLeft(row);
+    assert Demands.Sum(Demands.Zeros(width), row) == row;
+}
+
+/// Equality checks every coordinate and the end of each row.
+public definition bool EqualRows(Chains.Chain<Nat> left, Chains.Chain<Nat> right)
+    decreases left
+=> match (left)
+{
+    Chains.Empty => match (right)
+    {
+        Chains.Empty => true, _ => false,
+    }, Chains.Link(a, xs) => match (right)
+    {
+        Chains.Link(b, ys) => a == b && EqualRows(xs, ys), _ => false,
+    },
+};
+
+/// Successful row equality includes even trailing unused slots.
+public theorem EqualRowsSound(Chains.Chain<Nat> left, Chains.Chain<Nat> right)
+    requires EqualRows(left, right)
+    decreases left
+    ensures left == right
+proof
+{
+    match (left)
+    {
+        Chains.Empty => match (right)
+        {
+            Chains.Empty => assert Chains.Empty<Nat>() == Chains.Empty<Nat>();
+            _ => assert left == right;
+        }
+        Chains.Link(a, xs) => match (right)
+        {
+            Chains.Link(b, ys) =>
+            {
+                assert a == b;
+                assert EqualRows(xs, ys);
+                assert xs == ys by EqualRowsSound(xs, ys);
+            }
+            _ => assert left == right;
+        }
+    }
+}
+
+/// Every row passes its own comparison.
+public theorem EqualRowsReflexive(Chains.Chain<Nat> left)
+    decreases left
+    ensures EqualRows(left, left)
+proof
+{
+    match (left)
+    {
+        Chains.Empty => assert EqualRows(Chains.Empty<Nat>(), Chains.Empty<Nat>());
+        Chains.Link(a, xs) =>
+        {
+            assert a == a;
+            assert EqualRows(xs, xs) by EqualRowsReflexive(xs);
+        }
+    }
+}
+
+/// Even a successful shape conversion must preserve both rows and agree with the target type.
+public definition bool CheckRows(Nat width, Chains.Chain<Nat> termRow, Chains.Chain<Nat> nextTermRow, Chains.Chain<Nat> typeRow, Chains.Chain<Nat> nextTypeRow, bool compatible, Types.Shape target) => EqualRows(termRow, nextTermRow) && EqualRows(typeRow, nextTypeRow) && compatible && EqualRows(Types.Demand(width, target), typeRow);
+
+/// Check the carried rows independently of the shape comparison procedure.
+public theorem PreserveRows(Nat width, Chains.Chain<Nat> termRow, Chains.Chain<Nat> nextTermRow, Chains.Chain<Nat> typeRow, Chains.Chain<Nat> nextTypeRow, bool compatible, Types.Shape target)
+    requires CheckRows(width, termRow, nextTermRow, typeRow, nextTypeRow, compatible, target)
+    ensures (termRow, typeRow, Types.Demand(width, target)) == (nextTermRow, nextTypeRow, typeRow)
+proof
+{
+    assert EqualRows(termRow, nextTermRow);
+    assert EqualRows(typeRow, nextTypeRow);
+    assert EqualRows(Types.Demand(width, target), typeRow);
+    assert termRow == nextTermRow by EqualRowsSound(termRow, nextTermRow);
+    assert typeRow == nextTypeRow by EqualRowsSound(typeRow, nextTypeRow);
+    assert Types.Demand(width, target) == typeRow by EqualRowsSound(Types.Demand(width, target), typeRow);
+}

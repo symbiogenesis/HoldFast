@@ -86,9 +86,9 @@ calls, [replay a recorded trace](model-checking.md#checking-every-event).
 
 ## Repair a proof
 
-The [triangular sum proof](../../stdlib/arithmetic/Induction.hf) shows that twice
+The [triangular sum proof](../../stdlib/math/arithmetic/TriangularNumbers.hf) shows that twice
 the sum from 1 through `n` equals `n * (n + 1)`. Save a copy as
-`out/unresolved.hf` and replace `by Triangle(k)` with `by ?step`.
+`out/unresolved.hf` and replace `by SumToClosedForm(k)` with `by ?step`.
 This leaves a hole in the calculation.
 
 ```hf
@@ -104,16 +104,16 @@ The diagnostic gives the missing equality and the local fact
 `n = Succ(k)`. To compare possible repairs in memory, select `?` with the
 [language server's `holdfast/probeProof` request](lsp-prototype.md#mathematical-proof-hover)
 or give its UTF-8 byte offset to [`probe_proof` over MCP](agent-proof-playbook.md#trying-a-proof-expression).
-Use `"candidates": ["Triangle(n)", "Triangle(k)", "Triangle"]`.
+Use `"candidates": ["SumToClosedForm(n)", "SumToClosedForm(k)", "SumToClosedForm"]`.
 
 | Candidate | Result |
 | --- | --- |
-| `Triangle(n)` | Fails because the argument stays the same. |
-| `Triangle(k)` | Fits because `k` is strictly smaller than `n`. |
-| `Triangle` | Fails because a recursive step needs a direct call. |
+| `SumToClosedForm(n)` | Fails because the argument stays the same. |
+| `SumToClosedForm(k)` | Fits because `k` is strictly smaller than `n`. |
+| `SumToClosedForm` | Fails because a recursive step needs a direct call. |
 
 The probe leaves the file and the goal unchanged. Replace `?step` with
-`Triangle(k)` and run the [Rocq audit](authoring-tools.md#compiler-commands-and-publication).
+`SumToClosedForm(k)` and run the [Rocq audit](authoring-tools.md#compiler-commands-and-publication).
 
 ```console
 python tools/run.py holdfast audit out/unresolved.hf
@@ -147,13 +147,13 @@ in `decreases` and the proof fails at the reset.
 
 ## Reuse a proof across packages
 
-[Math.Walk](../../stdlib/walk/Walk.hf) proves the count
+[Math.GridTraversal](../../stdlib/math/grid-traversal/GridTraversal.hf) proves the count
 for any function with the same starting value, reset and single-cell steps.
 [Raster.Scan](../../examples/math-packages/raster/Scan.hf) imports that
 theorem to bound a scan whose first row may be shorter than the rest.
 
 ```hf
-assert pixels(height, clipped) == height * width + clipped by Walk.Count(pixels, width, height, clipped);
+assert pixels(height, clipped) == height * width + clipped by GridTraversal.CellCount(pixels, width, height, clipped);
 assert pixels(height, clipped) <= Succ(height) * width;
 ```
 
@@ -164,7 +164,7 @@ python tools/run.py holdfast-parser lock-package . raster v1 --output out/raster
 python tools/run.py holdfast-parser check-assurance . out/raster.lock --preset safe --replay-rocq --show Raster.Scan.Fits
 ```
 
-The lock lists `walk` and `raster`. The second command reports `accepted`.
+The lock lists `grid-traversal` and `raster`. The second command reports `accepted`.
 Find the fourth `requires` clause in the
 [statement review](authoring-tools.md#reviewing-a-checked-statement) for
 `Raster.Scan.Fits`. Its source span points to `clipped <= width`, the

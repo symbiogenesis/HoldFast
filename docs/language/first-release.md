@@ -589,7 +589,7 @@ the guarantees of [`Sort`](#bounded-paired-sort) for both outcomes.
 - On refusal, the caller recovers both spans unchanged and gains no
   sortedness guarantee.
 
-Both settings versions import [`Sort`](../../stdlib/sequences/PairedSort.hf).
+Both settings versions import [`Sort`](../../stdlib/sequences/byte-sequences/PairedSort.hf).
 On success it guarantees both key order and stability. The
 [v1 wrapper](../../examples/math-packages/settings/Lookup.hf) exports only
 the length test through `Prepare`. The
@@ -655,7 +655,7 @@ In `foreach (in item, let i in keys)`, the fresh, immutable `i` names `k`
 in the loop contracts and body. It has type `usize` for spans and slots,
 `Nat` for mathematical vectors and sequences. The index grants no access.
 Indexing a second collection still requires permissions and a bounds proof.
-The [first-match scan](../../stdlib/sequences/Search.hf)
+The [first-match scan](../../stdlib/sequences/byte-sequences/Search.hf)
 returns `i` on a hit and the original length on exhaustion.
 
 | Control flow | Position and obligation |
@@ -686,7 +686,7 @@ contracts. Represented operations require evidence for traversal counts,
 access authority and representation costs; a short mathematical proof does
 not establish a fused pass or in-place update.
 
-The [streaming checksum library](../../stdlib/checksum/StreamingChecksum.hf) models
+The [streaming checksum library](../../stdlib/sequences/checksum/StreamingChecksum.hf) models
 the accepted bytes as the ordered concatenation of each borrowed chunk's
 `Model`. The [Rocq model](../../tools/rocq/streaming_checksum.v) proves that
 feeding any partition, including empty chunks, gives the same checksum as
@@ -796,7 +796,7 @@ The two builds share a host and workload.
 
 #### Bounded paired sort
 
-The [paired sort](../../stdlib/sequences/PairedSort.hf) uses two disjoint
+The [paired sort](../../stdlib/sequences/byte-sequences/PairedSort.hf) uses two disjoint
 byte spans as keys and payloads. It sorts up to three pairs by exchanging the
 two keys and their payloads together. The checked swap specifies all four
 byte updates. Unequal lengths or more than three entries return `false` with
@@ -812,7 +812,7 @@ fails the pair-preservation control.
 #### Settings lookup
 
 The [settings package](../../examples/math-packages/settings/Lookup.hf)
-imports the sort and [byte searches](../../stdlib/sequences/Search.hf).
+imports the sort and [byte searches](../../stdlib/sequences/byte-sequences/Search.hf).
 For rows `(8, 21), (3, 5), (8, 34)`, sorting puts key 3 first. Looking up 8
 selects index 1 and value 21. Looking up 4 gives the same insertion point
 but no value. The strict prefix excludes all earlier indices. On a miss
@@ -849,7 +849,7 @@ storage fully initialized. Reads require prior initialization. Use a
 `Result<T, E>` factory when the caller supplies no storage.
 
 For operations on an initialized caller buffer, the `Into` suffix
-identifies the destination-taking form. [`TranscodeInto`](../../stdlib/helpers/Wire.hf)
+identifies the destination-taking form. [`Transcode16Into`](../../stdlib/core/uint16-codec/UInt16Codec.hf)
 takes a readable source and a disjoint `ref` destination. A short span
 leaves the destination unchanged. Success writes precisely two bytes and
 preserves the suffix. The contract specifies these effects independently

@@ -22,7 +22,7 @@ from toolchain.ast import HoldFastError
 
 INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
-_PROVIDER = Path("collections/Bytes.hf")
+_PROVIDER = Path("bounded-collections/Bytes.hf")
 _CLIENT = Path("containers/Client.hf")
 _SLOTS = _ROOT / "examples/collection_slots.hf"
 _OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
@@ -56,8 +56,8 @@ def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
         lock = directory / "containers.lock"
-        shutil.copytree(_ROOT / "stdlib/collections", workspace / "collections")
-        shutil.copytree(_ROOT / "stdlib/wire32", workspace / "wire32")
+        shutil.copytree(_ROOT / "stdlib/collections/bounded-collections", workspace / "bounded-collections")
+        shutil.copytree(_ROOT / "stdlib/core/uint32-codec", workspace / "uint32-codec")
         shutil.copytree(_ROOT / "examples/math-packages/containers", workspace / "containers")
         provider, client = workspace / _PROVIDER, workspace / _CLIENT
         accepted = provider.read_bytes()
@@ -93,15 +93,15 @@ def _refusals() -> None:
             provider.write_bytes(accepted.replace(site, bad))
             reject("Collections.Bytes")
         provider.write_bytes(accepted)
-        wire = workspace / "wire32/Wire32.hf"
+        wire = workspace / "uint32-codec/UInt32Codec.hf"
         codec = wire.read_bytes()
         for site, bad in ((b"let lo = u32.From(bytes[0usize])", b"let lo = u32.From(bytes[1usize])"),
                           (b"dst[2usize] = ", b"dst[1usize] = ")):
             ensure(codec.count(site) == 1, f"missing wire mutation: {site}")
             wire.write_bytes(codec.replace(site, bad))
-            reject("Math.Wire32")
+            reject("Core.UInt32Codec")
         wire.write_bytes(codec)
-        table = workspace / "collections/HashMap.hf"
+        table = workspace / "bounded-collections/HashMap.hf"
         original = table.read_bytes()
         for span in (b"src", b"dst"):
             site = span + b".Slice(offset, 4usize)"
@@ -128,7 +128,7 @@ def _refusals() -> None:
 
 
 def _loan() -> str:
-    source = (_ROOT / "stdlib" / _PROVIDER).read_bytes() + b"""
+    source = (_ROOT / "stdlib/collections" / _PROVIDER).read_bytes() + b"""
 private byte Observe(in byte saved, bool removed) ensures result == saved { return saved; }
 
 public byte SnapshotFifo(ref Span<byte> src, ref usize h, ref usize n,
@@ -239,7 +239,7 @@ def _bounds(unit: sync_lowering.LoweredModule) -> None:
     ensure(loop["declaration"] == "Position" and loop["c_symbol"] == "for"
            and loop["rocq_theorem"] == "RuntimeOwnership.bounded_iter_step_laws"
            and any("for (i =" in line for line in lines[start - 1:end]), f"wrong scan receipt: {loop}")
-    provider = (_ROOT / "stdlib" / _PROVIDER).read_bytes()
+    provider = (_ROOT / "stdlib/collections" / _PROVIDER).read_bytes()
     for site in unit.source_map:
         left, right = cast("list[int]", site["source_span"])
         if provider[left:right].strip() == b"return i;":
@@ -325,7 +325,7 @@ def _backing_receipts(unit: sync_lowering.LoweredModule) -> None:
 
 
 def _native() -> None:
-    source = (_ROOT / "stdlib" / _PROVIDER).read_bytes()
+    source = (_ROOT / "stdlib/collections" / _PROVIDER).read_bytes()
     lowered = _lower(source)
     _bounds(lowered)
     unit = _instrumented(lowered)

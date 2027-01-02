@@ -33,7 +33,7 @@ def _check_model() -> None:
 
 def _check_native_sort() -> None:
     root = TOOLS.parent
-    source = (root / "stdlib/sequences/PairedSort.hf").read_bytes()
+    source = (root / "stdlib/sequences/byte-sequences/PairedSort.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
@@ -42,17 +42,17 @@ def _check_native_sort() -> None:
         [("PairedSort.v", checked.gallina.encode("utf-8"))],
         audit_imports=("PairedSort",),
         theorem_refs=(
-            "HoldFast_PairedSort.holdfast_d0_SwapPairs_ensures_0",
-            "HoldFast_PairedSort.holdfast_d0_SwapPairs_ensures_1",
-            "HoldFast_PairedSort.holdfast_d0_SwapPairs_ensures_2",
-            "HoldFast_PairedSort.holdfast_d0_SwapPairs_ensures_3",
-            "HoldFast_PairedSort.holdfast_d30_Sort_ensures_0",
-            "HoldFast_PairedSort.holdfast_d30_Sort_ensures_1",
-            "HoldFast_PairedSort.holdfast_d30_Sort_ensures_2",
-            "HoldFast_PairedSort.holdfast_d30_Sort_ensures_3",
-            "HoldFast_PairedSort.holdfast_d30_Sort_ensures_4",
+            "HoldFast_Sequences_PairedSort.holdfast_d0_SwapPairs_ensures_0",
+            "HoldFast_Sequences_PairedSort.holdfast_d0_SwapPairs_ensures_1",
+            "HoldFast_Sequences_PairedSort.holdfast_d0_SwapPairs_ensures_2",
+            "HoldFast_Sequences_PairedSort.holdfast_d0_SwapPairs_ensures_3",
+            "HoldFast_Sequences_PairedSort.holdfast_d30_Sort_ensures_0",
+            "HoldFast_Sequences_PairedSort.holdfast_d30_Sort_ensures_1",
+            "HoldFast_Sequences_PairedSort.holdfast_d30_Sort_ensures_2",
+            "HoldFast_Sequences_PairedSort.holdfast_d30_Sort_ensures_3",
+            "HoldFast_Sequences_PairedSort.holdfast_d30_Sort_ensures_4",
         ),
-        module_name="HoldFast_PairedSort",
+        module_name="HoldFast_Sequences_PairedSort",
         prefix="holdfast-paired-sort-source-",
     )
     ensure(not axioms, f"paired sort source has kernel assumptions: {axioms}")

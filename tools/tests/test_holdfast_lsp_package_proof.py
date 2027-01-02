@@ -271,7 +271,7 @@ def _slice_calculation() -> None:
     workspace = TOOLS.parent
     client = workspace / "examples/math-packages/slices/Slices.hf"
     original = client.read_bytes()
-    lemma = "Common.OffsetBound(start, limit, offset)"
+    lemma = "Ranges.OffsetBound(start, limit, offset)"
     proposed = original.decode().replace(lemma, "?bound", 1)
     prefix, _ = proposed.split("?bound", 1)
     line = prefix.count("\n")
@@ -283,7 +283,7 @@ def _slice_calculation() -> None:
             _open(client, proposed),
             _request("holdfast/probeProof", {"textDocument": {"uri": client.as_uri(), "version": 1},
                      "position": {"line": line, "character": column},
-                     "candidates": [lemma, "Common.OffsetBound(start, limit, size)", lemma]}, 2),
+                     "candidates": [lemma, "Ranges.OffsetBound(start, limit, size)", lemma]}, 2),
             _fix(3, client, line, column),
         ], edits=True)
         result = cast("dict[str, object]", replies[2].get("result"))

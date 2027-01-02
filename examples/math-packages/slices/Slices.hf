@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 module Client.Slices;
 
-import Math.Common;
+import Core.Ranges;
 
 /// An in-slice offset indexes the original sequence.
 public theorem SliceIndex(Nat size, Nat start, Nat limit, Nat offset)
     requires start <= limit
     requires limit <= size
-    requires offset < Common.Length(start, limit)
+    requires offset < Ranges.Length(start, limit)
     ensures start + offset < size
 proof
 {
     calc
     {
         start + offset;
-        < limit by Common.OffsetBound(start, limit, offset);
+        < limit by Ranges.OffsetBound(start, limit, offset);
         <= size;
     }
 }
@@ -26,45 +26,45 @@ public theorem PrefixMiss(Nat earlier, Nat pivot, Nat query)
     ensures earlier < query
 proof
 {
-    assert earlier < query by Common.Before(earlier, pivot, query);
+    assert earlier < query by Ranges.LessThanViaUpperBound(earlier, pivot, query);
 }
 
 /// A prefix and its remaining suffix cover the complete slice.
 public theorem SplitSlice(Nat start, Nat count, Nat cut)
     requires start <= cut
     requires cut <= start + count
-    ensures Common.Length(start, cut) + Common.Length(cut, start + count) == Common.Length(start, start + count)
+    ensures Ranges.Length(start, cut) + Ranges.Length(cut, start + count) == Ranges.Length(start, start + count)
 proof
 {
-    assert Common.Length(start, cut) + Common.Length(cut, start + count) == Common.Length(start, start + count) by Common.SplitLength(start, cut, start + count);
+    assert Ranges.Length(start, cut) + Ranges.Length(cut, start + count) == Ranges.Length(start, start + count) by Ranges.SplitLength(start, cut, start + count);
 }
 
 /// Check the first and last shared indices and the excluded endpoint.
 public lemma WindowEdges()
-    ensures Common.IntersectsAt(1, 7, 3, 9, 3)
-    ensures Common.IntersectsAt(1, 7, 3, 9, 6)
-    ensures !Common.IntersectsAt(1, 7, 3, 9, 7)
-    ensures Common.IntersectionLength(1, 7, 3, 9) == 4
-    ensures Common.IntersectionLength(1, 7, 7, 9) == 0
-    ensures Common.IntersectionLength(1, 7, 8, 9) == 0
-    ensures !Common.Contains(4, 4, 4)
-    ensures Common.Length(4, 4) == 0
-    ensures Common.Length(7, 3) == 0
-    ensures Common.Min(7, 3) == 3
-    ensures Common.Max(7, 3) == 7
-    ensures !Common.Less(7, 7)
+    ensures Ranges.IntersectsAt(1, 7, 3, 9, 3)
+    ensures Ranges.IntersectsAt(1, 7, 3, 9, 6)
+    ensures !Ranges.IntersectsAt(1, 7, 3, 9, 7)
+    ensures Ranges.IntersectionLength(1, 7, 3, 9) == 4
+    ensures Ranges.IntersectionLength(1, 7, 7, 9) == 0
+    ensures Ranges.IntersectionLength(1, 7, 8, 9) == 0
+    ensures !Ranges.Contains(4, 4, 4)
+    ensures Ranges.Length(4, 4) == 0
+    ensures Ranges.Length(7, 3) == 0
+    ensures Ranges.Min(7, 3) == 3
+    ensures Ranges.Max(7, 3) == 7
+    ensures !Ranges.Less(7, 7)
 proof
 {
-    assert Common.IntersectsAt(1, 7, 3, 9, 3) by Common.InIntersection(1, 7, 3, 9, 3);
-    assert Common.IntersectsAt(1, 7, 3, 9, 6) by Common.InIntersection(1, 7, 3, 9, 6);
-    assert !Common.IntersectsAt(1, 7, 3, 9, 7);
-    assert Common.IntersectionLength(1, 7, 3, 9) == 4;
-    assert Common.IntersectionLength(1, 7, 7, 9) == 0;
-    assert Common.IntersectionLength(1, 7, 8, 9) == 0;
-    assert !Common.Contains(4, 4, 4);
-    assert Common.Length(4, 4) == 0 by Common.EmptyLength(4, 4);
-    assert Common.Length(7, 3) == 0 by Common.EmptyLength(7, 3);
-    assert Common.Min(7, 3) == 3;
-    assert Common.Max(7, 3) == 7;
-    assert !Common.Less(7, 7);
+    assert Ranges.IntersectsAt(1, 7, 3, 9, 3) by Ranges.InIntersection(1, 7, 3, 9, 3);
+    assert Ranges.IntersectsAt(1, 7, 3, 9, 6) by Ranges.InIntersection(1, 7, 3, 9, 6);
+    assert !Ranges.IntersectsAt(1, 7, 3, 9, 7);
+    assert Ranges.IntersectionLength(1, 7, 3, 9) == 4;
+    assert Ranges.IntersectionLength(1, 7, 7, 9) == 0;
+    assert Ranges.IntersectionLength(1, 7, 8, 9) == 0;
+    assert !Ranges.Contains(4, 4, 4);
+    assert Ranges.Length(4, 4) == 0 by Ranges.EmptyLength(4, 4);
+    assert Ranges.Length(7, 3) == 0 by Ranges.EmptyLength(7, 3);
+    assert Ranges.Min(7, 3) == 3;
+    assert Ranges.Max(7, 3) == 7;
+    assert !Ranges.Less(7, 7);
 }

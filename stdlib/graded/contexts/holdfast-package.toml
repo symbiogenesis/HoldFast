@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "contexts"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Graded.Contexts" = "Contexts.hf"
+
+[dependencies]
+chains = "v1"
+demands = "v1"

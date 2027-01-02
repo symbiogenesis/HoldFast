@@ -313,7 +313,7 @@ public Nat TwoFills(Nat used, Nat count, Nat limit, Nat capacity) {
 
 
 def _natural_arithmetic(*, batch: rocq_cache.BatchChecker) -> None:
-    source = (TOOLS.parent / "stdlib/arithmetic/Arithmetic.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/math/arithmetic/Arithmetic.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         def check(program: bytes) -> str:
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
@@ -337,7 +337,7 @@ def _natural_arithmetic(*, batch: rocq_cache.BatchChecker) -> None:
         ensure(exhausted.exception.kind == "limit" and "rows * columns" in exhausted.exception.message,
                f"lost the arithmetic goal on exhaustion: {exhausted.exception}")
 
-    module = elaborate.gallina_module_name("Arithmetic")
+    module = elaborate.gallina_module_name("Math.Arithmetic")
     exports = solver_ledger.math_exports(gallina)
     ensure(len(exports) == 11, f"unexpected arithmetic exports: {exports}")
     consumers = "".join(f"Print Assumptions {module}.{name}.\n" for name in exports)
@@ -449,7 +449,7 @@ def _modular_limits() -> None:
 
 
 def _modular_congruence(*, batch: rocq_cache.BatchChecker) -> None:
-    source = (TOOLS.parent / "stdlib/arithmetic/NumberTheory.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/math/arithmetic/NumberTheory.hf").read_bytes()
     scoped = b"""module ModScope;
 public lemma Divisible(Nat x, Nat k, Nat d)
     requires 0 < d
@@ -495,12 +495,12 @@ public Nat UseResidue(Nat a, Nat b, Nat d)
                 ensure(site in line and error.kind in {"type", "limit"}, f"wrong refusal for {new!r}: {error}")
 
     for name, text in (("NumberTheory", gallina), ("ModScope", local)):
-        module = elaborate.gallina_module_name(name)
+        module = elaborate.gallina_module_name("Math.NumberTheory" if name == "NumberTheory" else name)
         exports = solver_ledger.math_exports(text)
         consumers = "".join(f"Print Assumptions {module}.{item}.\n" for item in exports)
         if name == "NumberTheory":
             ensure(len(exports) == 7, f"unexpected number theory exports: {exports}")
-            [squares] = [item for item in exports if item.endswith("_Squares")]
+            [squares] = [item for item in exports if item.endswith("_SquaresModuloSum")]
             consumers += (
                 f"Import {module}.\nExample check_squares : forall a b, holdfast_ne_nat (a + b) 0 = true -> "
                 f"Nat.modulo (a * a) (a + b) = Nat.modulo (b * b) (a + b) := {module}.{squares}.\n"

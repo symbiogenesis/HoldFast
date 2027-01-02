@@ -410,7 +410,7 @@ post-state computations are opaque.
 
 The exported theorem names each updated parameter separately, even when two
 updates compute the same value. For example,
-[`Append`](../../stdlib/collections/Bytes.hf) promises
+[`Append`](../../stdlib/collections/bounded-collections/Bytes.hf) promises
 the state of a single write at the old count when space remains. A full
 buffer keeps its contents and count. The importing
 [`Record`](../../examples/math-packages/containers/Client.hf) proves
@@ -676,8 +676,8 @@ and unsupported constructs yield located refusals.
 
 ## Calculational proofs
 
-In the [triangular sum proof](../../stdlib/arithmetic/Induction.hf), the successor
-case of `Triangle` doubles the sum, distributes the factor of two and
+In the [triangular sum proof](../../stdlib/math/arithmetic/TriangularNumbers.hf), the successor
+case of `SumToClosedForm` doubles the sum, distributes the factor of two and
 uses the induction hypothesis on the smaller sum.
 
 ```hf
@@ -686,13 +686,13 @@ calc
     2 * SumTo(Succ(k));
     == 2 * (SumTo(k) + Succ(k));
     == 2 * SumTo(k) + 2 * Succ(k);
-    == k * (k + 1) + 2 * Succ(k) by Triangle(k);
+    == k * (k + 1) + 2 * Succ(k) by SumToClosedForm(k);
     == Succ(k) * (Succ(k) + 1);
 }
 ```
 
 The elaborator checks each adjacent pair as an assertion. On the third
-step, `Triangle(k)` proves `2 * SumTo(k) == k * (k + 1)`. Congruence
+step, `SumToClosedForm(k)` proves `2 * SumTo(k) == k * (k + 1)`. Congruence
 justifies adding `2 * Succ(k)` to both sides. The recursive call still
 owes the [decrease check](#induction).
 
@@ -707,12 +707,12 @@ the intermediate facts.
 
 Use `decreases` on a lemma or theorem to prove a statement by induction
 on a natural number. Recursive references require a direct call, even in a
-`by` expression. Writing `by Triangle` would let inference choose the
-recursive argument without checking descent. Write `by Triangle(k)` so the
+`by` expression. Writing `by SumToClosedForm` would let inference choose the
+recursive argument without checking descent. Write `by SumToClosedForm(k)` so the
 elaborator can check that the measure strictly decreases.
-Other arguments can change. In the [triangular sum proof](../../stdlib/arithmetic/Induction.hf),
-`SplitTriangle(left, right)` uses `decreases left + right`. When
-`left` is `Succ(k)`, the call `SplitTriangle(right, k)` decreases the
+Other arguments can change. In the [triangular sum proof](../../stdlib/math/arithmetic/TriangularNumbers.hf),
+`SumToAddition(left, right)` uses `decreases left + right`. When
+`left` is `Succ(k)`, the call `SumToAddition(right, k)` decreases the
 sum by one, even if `right` is larger than `left`. Using just
 `decreases left` would fail in that case.
 
@@ -732,7 +732,7 @@ The bounds are local to the proof. The exported theorem has its authored
 parameters and premises. This rule applies to proof blocks with immutable
 parameters. Definitions and functions retain their structural recursion check.
 
-The [walk library](../../stdlib/walk/Walk.hf) derives
+The [grid traversal library](../../stdlib/math/grid-traversal/GridTraversal.hf) derives
 the count for any function satisfying the empty, reset and single-cell
 equations. The [raster client](../../examples/math-packages/raster/Scan.hf)
 uses that theorem to bound a clipped scan. Run the [package checks](#locked-mathematical-packages)
@@ -743,11 +743,11 @@ in Linux or WSL to replay both packages and the
 ### Structural induction
 
 Use `decreases left` when every recursive call consumes a child of `left`.
-For example, [Append](../../stdlib/chunks/Chunks.hf)
+For example, [Append](../../stdlib/math/chains/Chains.hf)
 walks a chain of events. Matching `Link(x, xs)` makes `xs` a valid smaller
 argument. Passing `left`, reconstructing `Link(x, xs)` or passing a tail
 from another chain fails the decrease check. A theorem can change other
-arguments. The proof of `Resume` changes the accumulator to `step(state, x)`
+arguments. The proof of `FoldAppend` changes the accumulator to `step(state, x)`
 before it applies the induction hypothesis to `xs`.
 
 The [pattern checker](../../tools/toolchain/elaborate_patterns.py#match)
@@ -762,20 +762,20 @@ parameter. Indexed families retain their [separate rules](#general-modal-domains
 These [library packages](../../stdlib/README.md#mathematical-models-and-proofs)
 and their importing examples replay existing Rocq statements.
 
-- [Math.Chunks](../../stdlib/chunks/Chunks.hf) proves
+- [Math.Chains](../../stdlib/math/chains/Chains.hf) proves
   that a left fold can resume after any prefix. A second induction removes
   chunk boundaries, including empty chunks. [Stream.Digest](../../examples/math-packages/digest/Digest.hf)
   uses both results to continue the rolling checksum from a saved history.
   The [comparison](../../tools/tests/fixtures/chunk_history.v) relates chains of natural
   numbers to lists of binary naturals and checks the [four streaming laws](../../tools/rocq/streaming_checksum.v).
-- [Math.Indices](../../stdlib/indices/Indices.hf) recurses
+- [Tensor.Indices](../../stdlib/tensor/indices/Indices.hf) recurses
   on both children of a sum or product. It proves that simplification
   preserves evaluation and a successful structural comparison proves
-  equality. [Tensor.Conversion](../../stdlib/conversion/Conversion.hf)
+  equality. [Tensor.Conversion](../../stdlib/tensor/conversion/Conversion.hf)
   uses those laws to compare dimension expressions. The [comparison](../../tools/tests/fixtures/index_conversion.v)
   checks evaluation, normalization and the Boolean test against the
   [graded core](../../tools/rocq/graded_core_closure.v#idx_norm_sound).
-- [Tensor.Equivalence](../../stdlib/shape-equivalence/Equivalence.hf)
+- [Tensor.Equivalence](../../stdlib/tensor/shape-equivalence/Equivalence.hf)
   compares graded types. Boxes and arrows must agree on the grade. Vector
   lengths must have matching normal forms. A successful comparison makes
   both types equal after evaluating every length in any common environment.
@@ -785,15 +785,15 @@ and their importing examples replay existing Rocq statements.
   It recovers soundness of the Boolean test and all three equivalence
   laws. [Tensor.Rows](../../examples/math-packages/shape-conversion/Rows.hf)
   applies the test to convert a vector of length `1 + 1` to length `2`.
-- [Math.Demands](../../stdlib/demands/Demands.hf)
+- [Graded.Demands](../../stdlib/graded/demands/Demands.hf)
   builds vectors on imported chains. Addition truncates at the shorter
   vector, so its coordinate and width laws require equal widths.
-  [Tensor.Usage](../../stdlib/usage/Usage.hf) proves
+  [Tensor.IndexUsage](../../stdlib/tensor/index-usage/IndexUsage.hf) proves
   that counting references in any index expression produces one entry per
   tracked slot. The [comparison](../../tools/tests/fixtures/demand_vectors.v) checks
   twelve [vector laws](../../tools/rocq/graded_core_closure.v#zero_vec_length)
   and the [index demand length](../../tools/rocq/graded_core_closure.v#idx_demand_length).
-- [Tensor.Types](../../stdlib/type-usage/Types.hf)
+- [Tensor.Types](../../stdlib/tensor/type-usage/Types.hf)
   counts references in vector lengths, boxes and both sides of a function
   type. If slot `k` is tracked and has zero demand, substituting any index
   tree for `k` preserves the entire type. A missing coordinate also reads
@@ -801,7 +801,7 @@ and their importing examples replay existing Rocq statements.
   allows a type dependency. The [comparison](../../tools/tests/fixtures/demand_vectors.v#from_zero_type_use_irrelevance)
   checks both substitution functions, both omission laws and type demand
   width against the [graded core](../../tools/rocq/graded_core_closure.v#zero_type_use_irrelevance).
-- [Math.Contexts](../../stdlib/contexts/Contexts.hf)
+- [Graded.Contexts](../../stdlib/graded/contexts/Contexts.hf)
   inserts an unused slot and shifts existing uses. Removing a binder
   adds the replacement's demand to the older slots, multiplied by the
   number of uses. For example, removing the second slot from `[1, 3, 4]`
@@ -815,7 +815,7 @@ and their importing examples replay existing Rocq statements.
   expression and any number of repetitions. A separate induction proves
   that every type has [empty demand](../../tools/rocq/graded_core_closure.v#ty_demand_0)
   when there are no index slots.
-- [Tensor.Typing](../../stdlib/typing/Typing.hf)
+- [Tensor.Typing](../../stdlib/tensor/typing/Typing.hf)
   reconstructs the computation demand of a typing derivation from reads,
   sums, grade multiplication and binder removal. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
   supplies such a tree for every typing rule, including the two nested
@@ -826,7 +826,7 @@ and their importing examples replay existing Rocq statements.
   unchanged term and type demand and agreement with the target type.
   The [importer](../../examples/math-packages/bindings/Bindings.hf)
   exercises a recursive closure and two successive vector constructors.
-- [Graded.Renaming](../../stdlib/renaming/Renaming.hf)
+- [Graded.Renaming](../../stdlib/graded/renaming/Renaming.hf)
   handles all fourteen term constructors with a parameter for annotations.
   Lifting a renaming under a binder keeps slot zero fixed. It maps every
   outer slot `Succ(i)` to `Succ(r(i))`. A recursive function binds two
@@ -837,14 +837,14 @@ and their importing examples replay existing Rocq statements.
   uses composition to combine two weakenings into one traversal. Its
   recursive function example shifts a captured variable from slot two
   to four and leaves both local variables unchanged.
-- [Graded.Substitution](../../stdlib/substitution/Substitution.hf)
+- [Graded.Substitution](../../stdlib/graded/substitution/Substitution.hf)
   removes a slot, lifting the replacement past each local binder to avoid
   capture. Substituting for a fresh slot after weakening recovers the
   original term for every replacement. The [comparison](../../tools/tests/fixtures/term_renaming.v#cancel)
   checks this law with the graded core's [substitution](../../tools/rocq/graded_core_closure.v#subst_term)
   and renaming functions. The client eliminates two fresh slots and
   exercises capture avoidance under a recursive function.
-- [Graded.Erasure](../../stdlib/erasure/Erasure.hf)
+- [Graded.Erasure](../../stdlib/graded/erasure/Erasure.hf)
   erases annotations and boxes. A zero-grade binding with a pure value
   and an unused slot keeps its evaluation step and substitutes a unit
   placeholder for the value. The [client](../../examples/math-packages/weakening/Weakening.hf)
@@ -857,7 +857,7 @@ and their importing examples replay existing Rocq statements.
   and [accounting](../../tools/rocq/graded_core_closure.v#zero_demand_pure_binder_accounting)
   statements. The adapter still uses the Rocq proof of general typed
   simulation.
-- [Graded.Evaluation](../../stdlib/graded-eval/Evaluation.hf)
+- [Graded.Evaluation](../../stdlib/graded/graded-evaluation/Evaluation.hf)
   traverses a term at one fuel level. Entering a function, a recursive
   call, a local binding or an unboxed body consumes a step. The
   [comparison](../../tools/tests/fixtures/term_renaming.v#evaluation)
@@ -872,7 +872,7 @@ and their importing examples replay existing Rocq statements.
   a recursive call that exhausts every finite fuel bound. The adapter
   supplies the typing derivations for the projection and recursion examples.
 
-The [index proof](../../stdlib/usage/Usage.hf)
+The [index proof](../../stdlib/tensor/index-usage/IndexUsage.hf)
 uses the fact that a reference to `i` contributes one use at `i`. In
 the equality branch `i == k`, the same coordinate would have to be
 both zero and one. For such branches the [prover](../../tools/toolchain/proof_certificates.py#PropositionalPrechecker)
@@ -922,7 +922,7 @@ premise twice. Arithmetic combines the resulting inequalities. Replacing
 
 The [search](../../tools/toolchain/elaborate_quantifiers.py#universal_instances)
 tries single applications first. Several applications can also determine
-the arguments together. For example, in [Dispatch](../../stdlib/dispatch/Dispatch.hf),
+the arguments together. For example, in [Dispatch](../../stdlib/math/dispatch/Dispatch.hf),
 `work(round, job)` and `limit(round, worker)` supply three arguments.
 Both calls must give the same round. A reservation implies eligibility,
 which supplies the guard of the work bound. The [schedule client](../../examples/math-packages/schedule/Pair.hf)
@@ -959,9 +959,9 @@ In the [Playground](../index.html?example=grid#playground), run
 `Offset(2, 3, 4, 8)` to get `19`. The next two suggestions divide by
 the width and take the remainder to recover row 2 and column 3.
 
-The [grid arithmetic module](../../stdlib/arithmetic/Arithmetic.hf) uses a row number and
+The [grid arithmetic module](../../stdlib/math/arithmetic/Arithmetic.hf) uses a row number and
 column number starting at zero. A row holds `width` cells. Run
-`python tools/run.py holdfast audit stdlib/arithmetic/Arithmetic.hf` to check the
+`python tools/run.py holdfast audit stdlib/math/arithmetic/Arithmetic.hf` to check the
 definitions and proofs with Rocq and inspect the assumptions.
 
 ```hf
@@ -1012,7 +1012,7 @@ Both `Slot(6, 5, 8)` and `Slot(6, 13, 8)` return `3`. The second move
 includes one extra turn.
 
 For a nonzero `size`, adding any number of complete turns to a circular
-buffer index leaves the slot unchanged. The [number theory module](../../stdlib/arithmetic/NumberTheory.hf)
+buffer index leaves the slot unchanged. The [number theory module](../../stdlib/math/arithmetic/NumberTheory.hf)
 proves this property without repeating the formula in the proof.
 
 ```hf
@@ -1323,7 +1323,10 @@ Use `.` as the workspace from the repository root for a client that
 imports a library module.
 
 ```toml
-roots = ["stdlib", "examples/math-packages"]
+roots = [
+    "stdlib/core", "stdlib/collections", "stdlib/sequences",
+    "stdlib/math", "stdlib/tensor", "stdlib/graded", "examples/math-packages",
+]
 ```
 
 The file declares one to 64 distinct existing subdirectories relative to
@@ -1370,14 +1373,14 @@ still use the original locks, declarations and client evidence.
 
 ### Proving two representations agree
 
-The [simulation library](../../stdlib/simulation/Simulation.hf)
-defines `Run<T>` by iteration. Its `Preserve<A, B>` theorem takes two
+The [simulation library](../../stdlib/math/simulation/Simulation.hf)
+defines `Run<T>` by iteration. Its `RunPreservesRelation<A, B>` theorem takes two
 transitions and a relation between states of different types. If the
 initial states are related and each pair of steps preserves that relation,
 the states are related after any equal number of steps.
 
 The [cursor client](../../examples/math-packages/cursor/Offset.hf) calls
-`Simulation.Preserve<Nat, Cursor>` to compare an absolute address with a
+`Simulation.RunPreservesRelation<Nat, Cursor>` to compare an absolute address with a
 base and offset. Advancing the absolute address and increasing only the
 offset give the same address after every finite scan. These are natural
 numbers. Machine pointer bounds and write authority require separate proofs.
@@ -1472,15 +1475,15 @@ retains its separate pin, inputs and acceptance conditions.
 
 ### Divisibility and packing
 
-[Math.Divisibility](../../stdlib/divisibility/Divisibility.hf)
+[Math.Divisibility](../../stdlib/math/divisibility/Divisibility.hf)
 expresses divisibility by `d` as `exists (Nat k) => n == d * k`.
 The addition and transitivity proofs open two such facts and combine
 their witnesses. Neither proof needs to divide by a possibly zero factor.
 
-For a positive divisor, `Division` supplies both a quotient and a
-remainder with `proof by witness((n / d, n % d));`. The
+For a positive divisor, `EuclideanDivision` supplies both a quotient and a
+remainder with `proof by witness((dividend / divisor, dividend % divisor));`. The
 [packing client](../../examples/math-packages/packing/Batches.hf)
-uses `let (q, r, _) = Divisibility.Division(items, size);`. This gives
+uses `let (q, r, _) = Divisibility.EuclideanDivision(items, size);`. This gives
 the client `r < size` and `items == size * q + r`. With `extra` more
 full boxes the new witnesses are `q + extra` and `r`. For 17 items in
 boxes of five, adding two full boxes gives five full boxes and two loose items.
@@ -1497,7 +1500,7 @@ check dependent witness types, guard evidence and proof-local scope.
 
 ### Finite maps
 
-[Math.Maps](../../stdlib/finite-maps/Maps.hf) represents
+[Math.Maps](../../stdlib/math/finite-maps/Maps.hf) represents
 a map by its size and a lookup function. `Read` and `Set` require
 `key < data.Size`. `Fill(data, start, limit, value)` updates the keys
 from `start` up to but excluding `limit` within the existing domain. An
@@ -1534,7 +1537,7 @@ checks the same source against both layouts in Rocq.
 ### Gathering vector elements
 
 For positions supplied as natural numbers, start with
-[`Math.Bounds`](../../stdlib/helpers/Bounds.hf).
+[`Core.Bounds`](../../stdlib/core/bounds/Bounds.hf).
 `TryIndex(n, i)` returns `Option<Fin<n>>`. The empty vector has no valid
 positions. For a nonempty vector, zero selects its head. For a successor
 position, the function checks the preceding position in the shorter vector
@@ -1565,7 +1568,7 @@ input to `TryNonZero`.
 `DivCeil` takes the same checked divisor. An empty input needs zero groups.
 For a positive input, divide its last index by the group size and add one.
 With groups of five, 15 entries need three groups and 17 need four.
-`CeilBounds` proves that the groups cover the input and that dropping the
+`DivCeilBounds` proves that the groups cover the input and that dropping the
 last group for a positive input leaves an entry uncovered. The Rocq tests
 check every successful divisor conversion and every candidate group count.
 
@@ -1575,7 +1578,7 @@ Run the proofs and refusal test in Linux or WSL.
 python3 tools/run.py test --only holdfast_bounds --require-toolchain
 ```
 
-[`Math.Selection`](../../stdlib/selection/Selection.hf)
+[`Sequences.Selection`](../../stdlib/sequences/selection/Selection.hf)
 provides `Gather(values, indices)`. Given `Vec<T, n>` and `Vec<Fin<n>, m>`,
 it returns `Vec<T, m>`. Each selector carries the input bound. The number
 of selectors determines the output length, which can exceed the input
@@ -1588,7 +1591,7 @@ and two restore the original pair. `GatherEmpty` covers an empty selection
 and `RepeatValue` selects a singleton's only element twice.
 
 ```console
-python tools/run.py holdfast audit stdlib/selection/Selection.hf --show ReverseTwice
+python tools/run.py holdfast audit stdlib/sequences/selection/Selection.hf --show ReverseTwice
 ```
 
 The [Rocq tests](../../tools/tests/test_holdfast_gather.py) prove that for
@@ -1597,7 +1600,7 @@ any `i` of type `Fin<m>`, reading the result at `i` yields
 that selecting the same index twice returns two copies of that value.
 These are mathematical values. The proofs grant no permission to duplicate
 an owned resource or write through a loan. For byte order in caller-owned
-storage, see [`TranscodeInto`](../../stdlib/helpers/Wire.hf)
+storage, see [`Transcode16Into`](../../stdlib/core/uint16-codec/UInt16Codec.hf)
 and the [encoding client](#encoding-a-field).
 
 ### Encoding a field
@@ -1607,7 +1610,7 @@ to compare the two errors using natural numbers. The native client below
 checks conversions and additions on fixed-width integers.
 
 Lock the [encoding client](../../examples/math-packages/encoding/Encoding.hf)
-to select its [helper modules](../../stdlib/helpers/holdfast-package.toml),
+to select its [core dependencies](../../examples/math-packages/encoding/holdfast-package.toml),
 then replay its proofs.
 
 ```console
@@ -1617,12 +1620,12 @@ python tools/run.py holdfast-parser check-assurance . encoding.lock --preset saf
 
 | Task | Operation and outcome |
 | --- | --- |
-| Look up a byte | [`Math.Values`](../../stdlib/helpers/Values.hf) supplies `Lookup` and `Narrow`. The client returns `None` for a missing entry, `Some(Err(OutOfRange))` for 256 and `Some(Ok(255))` for 255. |
+| Look up a byte | [`Core.Values`](../../stdlib/core/values/Values.hf) supplies `LookupU16` and `NarrowToByte`. The client returns `None` for a missing entry, `Some(Err(OutOfRange))` for 256 and `Some(Ok(255))` for 255. |
 | Propagate a lookup error | `TryLookupByte` applies `Transpose` to `LookupByte`. A missing entry returns `Ok(None)`, 256 returns `Err(OutOfRange)` and 255 returns `Ok(Some(255))`. |
 | Combine failures | `FrameSize(254u16, 1u8)` returns `Ok(255)`. A payload of 255 plus one header byte gives `FrameTooLarge(Overflow)`. A payload of 256 fails earlier with `InvalidLength(OutOfRange)`. |
-| Change byte order | [`Math.Wire`](../../stdlib/helpers/Wire.hf) reads and writes unsigned 16-bit words. `Transcode(2usize, 2usize)` reads `34 12` in little-endian order and writes `12 34` in big-endian order. Reducing either length to one leaves all three destination bytes unchanged. |
-| Slice UTF-8 | [`Math.Text`](../../stdlib/helpers/Text.hf) checks the encoding and then the byte range. In `"aé!"`, two bytes starting at offset one encode `é`. Even an empty slice at offset two splits that scalar. |
-| Append a number | `Append` takes a builder by value. Appending `=255` to `é` needs six bytes in total. With five, the returned builder keeps the prefix and reports `Fits == false`. |
+| Change byte order | [`Core.UInt16Codec`](../../stdlib/core/uint16-codec/UInt16Codec.hf) reads and writes unsigned 16-bit words. `Transcode(2usize, 2usize)` reads `34 12` in little-endian order and writes `12 34` in big-endian order. Reducing either length to one leaves all three destination bytes unchanged. |
+| Slice UTF-8 | [`Core.Text`](../../stdlib/core/text/Text.hf) checks the encoding and then the byte range. In `"aé!"`, two bytes starting at offset one encode `é`. Even an empty slice at offset two splits that scalar. |
+| Append a number | `AppendDecimalField` takes a builder by value. Appending `=255` to `é` needs six bytes in total. With five, the returned builder keeps the prefix and reports `Fits == false`. |
 
 `Transpose` converts `Option<Result<T, E>>` to `Result<Option<T>, E>`.
 Its three laws preserve absence, the success payload and the error payload
@@ -1639,8 +1642,8 @@ are mathematical definitions.
 In a mathematical definition, use `MapResult` to change the success type
 or `MapError` to change the error type. In `FrameSize`, the expression
 `MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?` converts
-the failure before propagation. `PreserveSuccess` proves the success
-payload passes through unchanged. `TransformError` proves the failure
+the failure before propagation. `MapErrorOk` proves the success
+payload passes through unchanged. `MapErrorErr` proves the failure
 contains the result of applying the conversion to the original error.
 The [executable client](../../examples/math-packages/encoding/Frames.hf)
 uses the same calls and proves `CheckFrameSize` agrees with `FrameSize`
@@ -1658,13 +1661,13 @@ constant, capture a value or call an arbitrary function. The native test
 checks all 16,777,216 pairs of payload and header lengths, including the
 original error inside each failure.
 
-`Math.Wire.TranscodeInto(in src, ref dst)` takes disjoint spans in
+`Core.UInt16Codec.Transcode16Into(in src, ref dst)` takes disjoint spans in
 caller storage. A short source or destination returns `false` before
 the first byte access. Success reverses the first two source bytes
 into the destination and preserves its suffix. The client uses two
 disjoint slices of one five-byte buffer.
 
-For a single writable span, `Math.Wire.SwapEndian16(ref buffer)` exchanges
+For a single writable span, `Core.UInt16Codec.SwapEndian16(ref buffer)` exchanges
 the first two bytes in place and leaves the suffix unchanged. It returns
 `false` without accessing any byte if fewer than two are available.
 
@@ -1679,22 +1682,22 @@ against [independent expected results](../../tools/tests/fixtures/encoding.c).
 ### Settings table
 
 Run the [settings caller](../../examples/math-packages/settings/Lookup.hf)
-against the locked [sequence library](../../stdlib/sequences/holdfast-package.toml).
+against the locked [sequence library](../../stdlib/sequences/byte-sequences/holdfast-package.toml).
 
 ```console
 python tools/run.py holdfast-parser lock-package . settings v1 --output settings.lock
 python tools/run.py holdfast-parser check-assurance . settings.lock --preset safe --replay-rocq
 ```
 
-The [range library](../../stdlib/common/Common.hf) supplies
-half-open lengths and offset bounds for [generic slices](../../stdlib/sequences/Order.hf).
+The [range library](../../stdlib/core/ranges/Ranges.hf) supplies
+half-open lengths and offset bounds for [generic slices](../../stdlib/sequences/byte-sequences/Order.hf).
 For byte spans, the binary search proof uses the descriptor and its byte
-reader in the same partition theorem as the [word searches](../../stdlib/word-search/LowerBound.hf).
+reader in the same partition theorem as the [word searches](../../stdlib/sequences/word-search/WordSearch.hf).
 A forwarding function can use a provider's quantified postconditions and
 the restoration laws for both writable spans while the provider stays opaque.
 Removing the strict prefix leaves the caller unable to prove the first hit.
 
-Both settings revisions import [`PairedSort.Sort`](../../stdlib/sequences/PairedSort.hf).
+Both settings revisions import [`Sequences.PairedSort.Sort`](../../stdlib/sequences/byte-sequences/PairedSort.hf).
 It preserves both spans on refusal. On success the keys are sorted and
 equal keys keep their original payload order. The [version 1 wrapper](../../examples/math-packages/settings/Lookup.hf)
 exports only the length test through `Prepare`, so a caller of `Locate`

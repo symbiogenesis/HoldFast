@@ -9,4 +9,4 @@ inputs = []
 "Stream.Digest" = "Digest.hf"
 
 [dependencies]
-chunks = "v1"
+chains = "v1"

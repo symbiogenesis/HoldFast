@@ -38,31 +38,31 @@ static int frames(void) {
 }
 
 static int wire(void) {
-    struct holdfast_Word value;
+    struct holdfast_ReadResult16 value;
     for (unsigned long length = 0; length <= 3; ++length) {
         struct holdfast_span_byte buf = {
             .cursor = 1, .base = 1, .length = length, .tag = 1, .perm_read = 1, .perm_write = 1
         };
         unsigned char bytes[] = {67, 7, 8, 9, 42};
         if (length < 2) {
-            ReadLittleEndian(bytes, &value, &buf);
-            if (value.tag != HF_TAG_Word_Truncated) return 5;
-            ReadBigEndian(bytes, &value, &buf);
-            if (value.tag != HF_TAG_Word_Truncated) return 6;
-            if (WriteBigEndian(bytes, &buf, 0x1234) || WriteLittleEndian(bytes, &buf, 0x1234)) return 7;
+            ReadLittleEndian16(bytes, &value, &buf);
+            if (value.tag != HF_TAG_ReadResult16_Truncated) return 5;
+            ReadBigEndian16(bytes, &value, &buf);
+            if (value.tag != HF_TAG_ReadResult16_Truncated) return 6;
+            if (WriteBigEndian16(bytes, &buf, 0x1234) || WriteLittleEndian16(bytes, &buf, 0x1234)) return 7;
             if (SwapEndian16(bytes, &buf)) return 22;
             if (memcmp(bytes, (unsigned char[]){67, 7, 8, 9, 42}, sizeof bytes)) return 8;
         } else {
             for (unsigned int n = 0; n < 65536; ++n) {
                 unsigned char hi = n / 256, lo = n % 256;
                 const unsigned char le[] = {67, lo, hi, 9, 42}, be[] = {67, hi, lo, 9, 42};
-                if (!WriteLittleEndian(bytes, &buf, n) || memcmp(bytes, le, sizeof bytes)) return 9;
-                ReadLittleEndian(bytes, &value, &buf);
-                if (value.tag != HF_TAG_Word_Decoded || value.data.Decoded.value != n ||
+                if (!WriteLittleEndian16(bytes, &buf, n) || memcmp(bytes, le, sizeof bytes)) return 9;
+                ReadLittleEndian16(bytes, &value, &buf);
+                if (value.tag != HF_TAG_ReadResult16_Decoded || value.data.Decoded.value != n ||
                     memcmp(bytes, le, sizeof bytes)) return 10;
-                if (!WriteBigEndian(bytes, &buf, value.data.Decoded.value) || memcmp(bytes, be, sizeof bytes)) return 11;
-                ReadBigEndian(bytes, &value, &buf);
-                if (value.tag != HF_TAG_Word_Decoded || value.data.Decoded.value != n ||
+                if (!WriteBigEndian16(bytes, &buf, value.data.Decoded.value) || memcmp(bytes, be, sizeof bytes)) return 11;
+                ReadBigEndian16(bytes, &value, &buf);
+                if (value.tag != HF_TAG_ReadResult16_Decoded || value.data.Decoded.value != n ||
                     memcmp(bytes, be, sizeof bytes)) return 12;
                 if (!SwapEndian16(bytes, &buf) || memcmp(bytes, le, sizeof bytes)) return 23;
                 if (!SwapEndian16(bytes, &buf) || memcmp(bytes, be, sizeof bytes)) return 24;
@@ -83,7 +83,7 @@ static int transcode(void) {
                 unsigned char hi = n / 256, lo = n % 256;
                 unsigned char bytes[] = {67, lo, hi, 8, 9, 10, 11, 12, 42};
                 unsigned char expected[] = {67, lo, hi, 8, 9, fits ? hi : 10, fits ? lo : 11, 12, 42};
-                if (TranscodeInto(bytes, &src, &dst) != fits) return 17;
+                if (Transcode16Into(bytes, &src, &dst) != fits) return 17;
                 if (memcmp(bytes, expected, sizeof bytes)) return 18;
             }
         }
@@ -105,7 +105,7 @@ static int formatted(void) {
             before.bytes[1] = 0xa9;
             before.written = 2;
             struct holdfast_text_builder want = before;
-            Append(&after, &before, n);
+            AppendDecimalField(&after, &before, n);
             if (!before.fits || before.written != 2 || before.capacity != capacity ||
                 memcmp(before.bytes, want.bytes, sizeof before.bytes)) return 15;
             if (!short_by) {

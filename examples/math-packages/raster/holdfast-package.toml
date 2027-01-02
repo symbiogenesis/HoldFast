@@ -9,4 +9,4 @@ inputs = []
 "Raster.Scan" = "Scan.hf"
 
 [dependencies]
-walk = "v1"
+grid-traversal = "v1"

@@ -396,7 +396,7 @@ def _dual_replay() -> None:
 def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
-        shutil.copytree(ROOT / "stdlib/finite-maps", workspace / "finite-maps")
+        shutil.copytree(ROOT / "stdlib/math/finite-maps", workspace / "finite-maps")
         shutil.copytree(ROOT / "examples/math-packages/roster", workspace / "roster")
         provider = workspace / "finite-maps/Maps.hf"
         client = workspace / "roster/Shifts.hf"

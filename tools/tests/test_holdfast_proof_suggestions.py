@@ -51,10 +51,10 @@ def _agent(workspace: Path, lock: Path, client: Path, args: Record) -> Record:
 def _trial() -> None:
     with temporary_directory() as tmp:
         workspace = tmp / "packages"
-        shutil.copytree(ROOT / "stdlib/common", workspace / "common")
+        shutil.copytree(ROOT / "stdlib/core/ranges", workspace / "ranges")
         shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
         client = workspace / "slices/Slices.hf"
-        provider = workspace / "common/Common.hf"
+        provider = workspace / "ranges/Ranges.hf"
         lock = tmp / "slices.lock"
         tool = tmp / "suggest.py"
         shutil.copyfile(TOOL, tool)
@@ -68,7 +68,7 @@ def _trial() -> None:
         request = proof_suggestions.request(ROOT, workspace, lock, client, opened, offset)
         payload = json.loads(request)
         ensure(b"Cancel" not in request and b"proof\\n" not in request
-               and b"Common.OffsetBound(start, limit, offset)" not in request
+               and b"Ranges.OffsetBound(start, limit, offset)" not in request
                and len(payload["laws"]) > 1 and all(
                    set(row) == {"alias", "declaration", "requires", "ensures"}
                    and row["declaration"]["visibility"] == "public" for row in payload["laws"]),
@@ -147,10 +147,10 @@ def _trial() -> None:
 def _alternatives() -> None:
     with temporary_directory() as tmp:
         workspace = tmp / "packages"
-        shutil.copytree(ROOT / "stdlib/common", workspace / "common")
+        shutil.copytree(ROOT / "stdlib/core/ranges", workspace / "ranges")
         shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
         client = workspace / "slices/Slices.hf"
-        provider = workspace / "common/Common.hf"
+        provider = workspace / "ranges/Ranges.hf"
         lock = tmp / "slices.lock"
         source = provider.read_bytes()
         start = source.index(b"/// Offsets in a slice")
@@ -165,15 +165,15 @@ def _alternatives() -> None:
         ensure(code == 0 and not err, f"independent suggestions failed: {err}")
         report = json.loads(out)
         first, second = report["attempts"]
-        ensure(first["candidate"] == "Common.AtStart(start, limit, offset)" and first["fits"] is False
+        ensure(first["candidate"] == "Ranges.AtStart(start, limit, offset)" and first["fits"] is False
                and first["missingPremise"] and second["fits"] is True
-               and report["candidate"] == second["candidate"] == "Common.OffsetBound(start, limit, offset)"
+               and report["candidate"] == second["candidate"] == "Ranges.OffsetBound(start, limit, offset)"
                and report["premiseFilter"] == "established" and report["goal"]["status"] == "unresolved"
                and report["goal"]["kernelReplayed"] is False and report["goal"]["lockHash"] == sha256_bytes(inputs[2])
                and inputs[0][slice(*report["span"])] == report["candidate"].encode(),
                f"a stricter lemma hid the fitting application: {report}")
         code, out, err = invoke_cli([*arguments, "--column", "20", "--human"])
-        ensure(code == 0 and not err and "Skipped Common.AtStart" in out and "Try Common.OffsetBound" in out
+        ensure(code == 0 and not err and "Skipped Ranges.AtStart" in out and "Try Ranges.OffsetBound" in out
                and "goal remains open" in out, f"missing proof guidance: {out}, {err}")
         code, out, err = invoke_cli([*arguments, "--column", "1"])
         ensure(code == 1 and not out and "select one expression" in err, "ignored the selected column")

@@ -49,7 +49,7 @@ def _decrease() -> None:
 
 
 def _replay() -> None:
-    source = (TOOLS.parent / "stdlib/arithmetic/Induction.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/math/arithmetic/TriangularNumbers.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         def check(program: bytes) -> str:
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
@@ -58,8 +58,8 @@ def _replay() -> None:
         for old, new, reason in (
             (b"decreases left + right", b"", "structurally smaller"),
             (b"decreases left + right", b"decreases left", "strictly decreases"),
-            (b"SplitTriangle(right, k)", b"SplitTriangle(right, Succ(k))", "strictly decreases"),
-            (b"Triangle(k)", b"Triangle(n)", "strictly decreases"),
+            (b"SumToAddition(right, k)", b"SumToAddition(right, Succ(k))", "strictly decreases"),
+            (b"SumToClosedForm(k)", b"SumToClosedForm(n)", "strictly decreases"),
             (b"n * (n + 1)", b"n * (n + 2)", "does not establish"),
         ):
             ensure(old in source, f"missing induction mutation: {old!r}")
@@ -69,13 +69,13 @@ def _replay() -> None:
             ensure(error.kind == "type" and reason in error.message and error.line > 0,
                    f"wrong refusal after {old!r} became {new!r}: {error}")
 
-    module = elaborate.gallina_module_name("Induction")
+    module = elaborate.gallina_module_name("Math.TriangularNumbers")
     entries = solver_ledger.ledger(gallina)
     ensure(not entries, "induction used a solver assumption")
     checks = f"""Import {module}.
-Example triangle : forall n, 2 * holdfast_d0_SumTo n = n * (n + 1) := holdfast_d1_Triangle.
+Example triangle : forall n, 2 * holdfast_d0_SumTo n = n * (n + 1) := holdfast_d1_SumToClosedForm.
 Example split : forall a b, holdfast_d0_SumTo (a + b) = holdfast_d0_SumTo a + holdfast_d0_SumTo b + a * b :=
-    holdfast_d2_SplitTriangle.
+    holdfast_d2_SumToAddition.
 Print Assumptions triangle.
 Print Assumptions split.
 """
@@ -83,12 +83,12 @@ Print Assumptions split.
 
 
 def _client() -> None:
-    source = (TOOLS.parent / "stdlib/arithmetic/Induction.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/math/arithmetic/TriangularNumbers.hf").read_bytes()
     client = b"""module Triangles;
-import Induction;
+import Math.TriangularNumbers;
 public lemma DoubleTriangle(Nat n)
-    ensures Induction.SumTo(n + n) == Induction.SumTo(n) + Induction.SumTo(n) + n * n
-proof by Induction.SplitTriangle(n, n);
+    ensures TriangularNumbers.SumTo(n + n) == TriangularNumbers.SumTo(n) + TriangularNumbers.SumTo(n) + n * n
+proof by TriangularNumbers.SumToAddition(n, n);
 """
     guard = _guarded(_call("Nat.SaturatingSub", _variable("n"), _natural(1))).response()[0] + b"""
 public lemma Stride(Nat step, Nat n)
@@ -205,8 +205,8 @@ def _raster() -> None:
                and not report.coverage["assumptions"], f"linked induction replay failed: {report.violations}")
         checked = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
-        ensure(checked == {("Math.Walk", "Count"), ("Raster.Scan", "Fits")}, str(checked))
-    provider = (root / "stdlib/walk/Walk.hf").read_bytes()
+        ensure(checked == {("Math.GridTraversal", "CellCount"), ("Raster.Scan", "Fits")}, str(checked))
+    provider = (root / "stdlib/math/grid-traversal/GridTraversal.hf").read_bytes()
     client = (root / "examples/math-packages/raster/Scan.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         def parse(program: bytes) -> object:

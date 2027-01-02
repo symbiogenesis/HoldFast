@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 module Client.Encoding;
 
-import Math.Values
+import Core.Values
 {
-    Narrow, Lookup, Transpose, TryByte, AddBytes, Option, None, Some, BindOption, BindResult, OptionOr, ResultOr
+    NarrowToByte, LookupU16, Transpose, TryByte, AddBytes, Option, None, Some, BindOption, BindResult, OptionOr, ResultOr
 };
 
-import Math.Wire
+import Core.UInt16Codec
 {
-    TranscodeInto
+    Transcode16Into
 };
 
-import Math.Text
+import Core.Text
 {
-    SliceError, SplitScalar, InvalidRange, InvalidEncoding, Append, Slice
+    SliceError, SplitScalar, InvalidRange, InvalidEncoding, AppendDecimalField, SliceUtf8
 };
 
 /// A missing word, an out-of-range word and an encodable byte give distinct results.
-public definition Option<Result<u8, ConversionError>> LookupByte(Seq<u16> values, Nat index) => Narrow(Lookup(values, index));
+public definition Option<Result<u8, ConversionError>> LookupByte(Seq<u16> values, Nat index) => NarrowToByte(LookupU16(values, index));
 
 /// A missing byte is an ordinary lookup result. Conversion errors stay visible to the caller.
 public definition Result<Option<u8>, ConversionError> TryLookupByte(Seq<u16> values, Nat index) => Transpose(LookupByte(values, index));
@@ -35,7 +35,7 @@ proof
 }
 
 /// Read the selected word or use the fallback for a missing index or field.
-public definition u16 FieldOr(Seq<u16> words, Option<Nat> index, u16 fallback) => OptionOr(BindOption(index, i => Lookup(words, i)), fallback);
+public definition u16 FieldOr(Seq<u16> words, Option<Nat> index, u16 fallback) => OptionOr(BindOption(index, i => LookupU16(words, i)), fallback);
 
 /// Count the header, payload and trailer in a one-byte length field.
 public definition Result<u8, ArithmeticError> PacketLength(u8 header, u8 payload, u8 trailer) => BindResult(u8.CheckedAdd(header, payload), size => u8.CheckedAdd(size, trailer));
@@ -76,7 +76,7 @@ public (bool, byte, byte, byte) Transcode(usize available, usize space)
     var buffer = Span.AllocZeroed(5usize).Write(0usize, 7u8).Write(1usize, 8u8).Write(2usize, 9u8).Write(3usize, 0x34u8).Write(4usize, 0x12u8);
     let source = buffer.Slice(3usize, available);
     var destination = buffer.Slice(0usize, space);
-    let transcoded = TranscodeInto(in source, ref destination);
+    let transcoded = Transcode16Into(in source, ref destination);
     return (transcoded, buffer[0usize], buffer[1usize], buffer[2usize]);
 }
 
@@ -100,34 +100,34 @@ proof
 
 /// Check both split endpoints and an empty slice inside a scalar.
 public lemma TextCases()
-    ensures Slice("aé!".Model, 1, 2) == Ok<Seq<Nat>, SliceError>("é".Model)
-    ensures Slice("aé!".Model, 1, 1) == Err<Seq<Nat>, SliceError>(SplitScalar)
-    ensures Slice("aé!".Model, 2, 1) == Err<Seq<Nat>, SliceError>(SplitScalar)
-    ensures Slice("aé!".Model, 2, 0) == Err<Seq<Nat>, SliceError>(SplitScalar)
-    ensures Slice("aé!".Model, 4, 0) == Ok<Seq<Nat>, SliceError>("".Model)
-    ensures Slice("aé!".Model, 4, 1) == Err<Seq<Nat>, SliceError>(InvalidRange)
-    ensures Slice(Seq.Singleton(192), 0, 0) == Err<Seq<Nat>, SliceError>(InvalidEncoding)
+    ensures SliceUtf8("aé!".Model, 1, 2) == Ok<Seq<Nat>, SliceError>("é".Model)
+    ensures SliceUtf8("aé!".Model, 1, 1) == Err<Seq<Nat>, SliceError>(SplitScalar)
+    ensures SliceUtf8("aé!".Model, 2, 1) == Err<Seq<Nat>, SliceError>(SplitScalar)
+    ensures SliceUtf8("aé!".Model, 2, 0) == Err<Seq<Nat>, SliceError>(SplitScalar)
+    ensures SliceUtf8("aé!".Model, 4, 0) == Ok<Seq<Nat>, SliceError>("".Model)
+    ensures SliceUtf8("aé!".Model, 4, 1) == Err<Seq<Nat>, SliceError>(InvalidRange)
+    ensures SliceUtf8(Seq.Singleton(192), 0, 0) == Err<Seq<Nat>, SliceError>(InvalidEncoding)
 proof
 {
-    assert Slice("aé!".Model, 1, 2) == Ok<Seq<Nat>, SliceError>("é".Model);
-    assert Slice("aé!".Model, 1, 1) == Err<Seq<Nat>, SliceError>(SplitScalar);
-    assert Slice("aé!".Model, 2, 1) == Err<Seq<Nat>, SliceError>(SplitScalar);
-    assert Slice("aé!".Model, 2, 0) == Err<Seq<Nat>, SliceError>(SplitScalar);
-    assert Slice("aé!".Model, 4, 0) == Ok<Seq<Nat>, SliceError>("".Model);
-    assert Slice("aé!".Model, 4, 1) == Err<Seq<Nat>, SliceError>(InvalidRange);
-    assert Slice(Seq.Singleton(192), 0, 0) == Err<Seq<Nat>, SliceError>(InvalidEncoding);
+    assert SliceUtf8("aé!".Model, 1, 2) == Ok<Seq<Nat>, SliceError>("é".Model);
+    assert SliceUtf8("aé!".Model, 1, 1) == Err<Seq<Nat>, SliceError>(SplitScalar);
+    assert SliceUtf8("aé!".Model, 2, 1) == Err<Seq<Nat>, SliceError>(SplitScalar);
+    assert SliceUtf8("aé!".Model, 2, 0) == Err<Seq<Nat>, SliceError>(SplitScalar);
+    assert SliceUtf8("aé!".Model, 4, 0) == Ok<Seq<Nat>, SliceError>("".Model);
+    assert SliceUtf8("aé!".Model, 4, 1) == Err<Seq<Nat>, SliceError>(InvalidRange);
+    assert SliceUtf8(Seq.Singleton(192), 0, 0) == Err<Seq<Nat>, SliceError>(InvalidEncoding);
 }
 
 /// The same decimal append exactly fills six bytes and preserves a five-byte destination.
 public lemma CapacityCases()
-    ensures Append(TextBuilder<6>.Empty().Write($"é"), 255u8).Fits
-    ensures Append(TextBuilder<6>.Empty().Write($"é"), 255u8).WrittenBytes == "é=255".Model
-    ensures Append(TextBuilder<5>.Empty().Write($"é"), 255u8).Fits == false
-    ensures Append(TextBuilder<5>.Empty().Write($"é"), 255u8).WrittenBytes == "é".Model
+    ensures AppendDecimalField(TextBuilder<6>.Empty().Write($"é"), 255u8).Fits
+    ensures AppendDecimalField(TextBuilder<6>.Empty().Write($"é"), 255u8).WrittenBytes == "é=255".Model
+    ensures AppendDecimalField(TextBuilder<5>.Empty().Write($"é"), 255u8).Fits == false
+    ensures AppendDecimalField(TextBuilder<5>.Empty().Write($"é"), 255u8).WrittenBytes == "é".Model
 proof
 {
-    assert Append(TextBuilder<6>.Empty().Write($"é"), 255u8).Fits;
-    assert Append(TextBuilder<6>.Empty().Write($"é"), 255u8).WrittenBytes == "é=255".Model;
-    assert Append(TextBuilder<5>.Empty().Write($"é"), 255u8).Fits == false;
-    assert Append(TextBuilder<5>.Empty().Write($"é"), 255u8).WrittenBytes == "é".Model;
+    assert AppendDecimalField(TextBuilder<6>.Empty().Write($"é"), 255u8).Fits;
+    assert AppendDecimalField(TextBuilder<6>.Empty().Write($"é"), 255u8).WrittenBytes == "é=255".Model;
+    assert AppendDecimalField(TextBuilder<5>.Empty().Write($"é"), 255u8).Fits == false;
+    assert AppendDecimalField(TextBuilder<5>.Empty().Write($"é"), 255u8).WrittenBytes == "é".Model;
 }

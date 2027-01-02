@@ -4,7 +4,7 @@ schema = 1
 [[case]]
 name = "duplicate-and-miss"
 kind = "native"
-source = "stdlib/sequences/Search.hf"
+source = "stdlib/sequences/byte-sequences/Search.hf"
 harness = "examples/lookup.c"
 required_observations = ["first-duplicate", "insertion-point", "missing-sentinel", "input-unchanged"]
 

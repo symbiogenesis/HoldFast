@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+module Collections.HashMap;
+
+import Core.UInt32Codec;
+
+// Fold high key bits into the product, then fold high product bits into the bucket index.
+private u32 Mix(u32 key)
+{
+    let product = (key ^ key.ShiftRight(16usize)).WrappingMul(0x9e3779b1u32);
+    return product ^ product.ShiftRight(16usize);
+}
+
+private usize Bucket(u32 hash, usize capacity)
+    requires 0usize < capacity
+{
+    let mask = capacity - 1usize;
+    if ((capacity & mask) == 0usize)
+    {
+        return usize.From(hash) & mask;
+    }
+    return usize.From(hash) % capacity;
+}
+
+private byte LiveTag(u32 fingerprint) => match (u8.TryFrom(fingerprint))
+{
+    Ok(value) => value | 128u8, Err(_) => 128u8,
+};
+
+private byte Fingerprint(u32 hash) => LiveTag(hash.ShiftRight(24usize));
+
+private u32 ReadWord(in Span<byte> src, usize offset)
+    requires src.CanRead && offset <= src.Length && 4usize <= src.Length - offset
+{
+    let bytes = src.Slice(offset, 4usize);
+    return UInt32Codec.ReadLittleEndian32(in bytes);
+}
+
+private Unit WriteWord(ref Span<byte> dst, usize offset, u32 word)
+    requires dst.CanRead && dst.CanWrite && offset <= dst.Length && 4usize <= dst.Length - offset
+{
+    var bytes = dst.Slice(offset, 4usize);
+    return UInt32Codec.WriteLittleEndian32(ref bytes, word);
+}
+
+private usize Next(usize pos, usize capacity)
+{
+    let next = pos.WrappingAdd(1usize);
+    return if (next == capacity) 0usize
+    else next;
+}
+
+// A miss returns capacity unless insertion can reuse the first empty slot.
+private usize Probe(in Span<byte> tags, in Span<byte> entries, u32 key, u32 hash, bool inserting)
+    requires tags.CanRead && entries.CanRead
+{
+    let capacity = tags.Length;
+    if (capacity == 0usize)
+    {
+        return capacity;
+    }
+    let wanted = Fingerprint(hash);
+    var pos = Bucket(hash, capacity);
+    foreach (let step in 0usize .. capacity)
+    {
+        if (pos < capacity)
+        {
+            let tag = tags[pos];
+            if (tag == 0u8)
+            {
+                return if (inserting) pos
+                else capacity;
+            }
+            if (tag == wanted)
+            {
+                let offset = pos.WrappingMul(8usize);
+                if (offset <= entries.Length && 4usize <= entries.Length - offset)
+                {
+                    if (ReadWord(in entries, offset) == key)
+                    {
+                        return pos;
+                    }
+                }
+            }
+            pos = Next(pos, capacity);
+        }
+    }
+    return capacity;
+}
+
+/// Empty the table by clearing its tags. The entry bytes stay initialized and untouched.
+public Unit Clear(ref Span<byte> tags, ref usize count)
+    ~> writes(tags, count)
+    requires tags.CanRead && tags.CanWrite
+    ensures count == 0usize
+    ensures (forall (usize i) when i < tags.Length => tags[i] == 0u8)
+{
+    tags.Fill(0usize, tags.Length, 0u8);
+    count = 0usize;
+}
+
+/// Look up a 32-bit key in at most one circuit. A miss preserves value.
+public bool Lookup(in Span<byte> tags, in Span<byte> entries, u32 key, ref u32 value)
+    ~> reads(tags, entries), writes(value)
+    requires tags.CanRead && entries.CanRead && tags.Length <= entries.Length / 8usize
+    ensures (let pos = Probe(in tags, in entries, key, Mix(key), false) in let offset = pos.WrappingMul(8usize).WrappingAdd(4usize) in result == (pos < tags.Length && offset <= entries.Length && 4usize <= entries.Length - offset))
+    ensures result ==> (let pos = Probe(in tags, in entries, key, Mix(key), false) in value == ReadWord(in entries, pos.WrappingMul(8usize).WrappingAdd(4usize)))
+    ensures !result ==> value == old(value)
+{
+    let pos = Probe(in tags, in entries, key, Mix(key), false);
+    let offset = pos.WrappingMul(8usize).WrappingAdd(4usize);
+    if (pos < tags.Length && offset <= entries.Length && 4usize <= entries.Length - offset)
+    {
+        value = ReadWord(in entries, offset);
+        return true;
+    }
+    return false;
+}
+
+/// Insert or replace in one probe sequence. Only replacement writes prior. A full map refuses a new key.
+public bool Put(ref Span<byte> tags, ref Span<byte> entries, ref usize count, u32 key, u32 value, ref u32 prior)
+    ~> writes(tags, entries, count, prior)
+    requires tags.CanRead && tags.CanWrite && entries.CanRead && entries.CanWrite
+    requires tags.Disjoint(entries) && count <= tags.Length && tags.Length <= entries.Length / 8usize
+    ensures (let pos = Probe(in old(tags), in old(entries), key, Mix(key), true) in let start = pos.WrappingMul(8usize) in let payload = start.WrappingAdd(4usize) in result == (pos < old(tags).Length && payload <= old(entries).Length && 4usize <= old(entries).Length - payload && (128u8 <= old(tags)[pos] || (old(count) < old(tags).Length && start <= old(entries).Length && 4usize <= old(entries).Length - start))))
+    ensures !result ==> count == old(count) && prior == old(prior)
+    ensures (forall (usize i) when !result && i < tags.Length => tags[i] == old(tags)[i])
+    ensures (forall (usize i) when !result && i < entries.Length => entries[i] == old(entries)[i])
+{
+    let hash = Mix(key);
+    let pos = Probe(in tags, in entries, key, hash, true);
+    let start = pos.WrappingMul(8usize);
+    let payload = start.WrappingAdd(4usize);
+    if (pos < tags.Length && payload <= entries.Length && 4usize <= entries.Length - payload)
+    {
+        if (128u8 <= tags[pos])
+        {
+            prior = ReadWord(in entries, payload);
+            WriteWord(ref entries, payload, value);
+            return true;
+        }
+        if (count < tags.Length && start <= entries.Length && 4usize <= entries.Length - start)
+        {
+            WriteWord(ref entries, start, key);
+            WriteWord(ref entries, payload, value);
+            tags[pos] = Fingerprint(hash);
+            count = count + 1usize;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Move a displaced entry only if its probe sequence crosses the hole.
+private bool Crosses(usize home, usize hole, usize pos)
+{
+    if (hole < pos)
+    {
+        return home <= hole || pos < home;
+    }
+    return pos < home && home <= hole;
+}
+
+private bool ShiftEntry(ref Span<byte> entries, usize capacity, usize hole, usize pos)
+    requires entries.CanRead && entries.CanWrite
+{
+    let src = pos.WrappingMul(8usize);
+    let dst = hole.WrappingMul(8usize);
+    if (src <= entries.Length && 8usize <= entries.Length - src && dst <= entries.Length && 8usize <= entries.Length - dst)
+    {
+        let pair = entries.Slice(src, 8usize);
+        let key = ReadWord(in pair, 0usize);
+        if (0usize < capacity && Crosses(Bucket(Mix(key), capacity), hole, pos))
+        {
+            let value = ReadWord(in pair, 4usize);
+            var target = entries.Slice(dst, 8usize);
+            WriteWord(ref target, 0usize, key);
+            WriteWord(ref target, 4usize, value);
+            return true;
+        }
+    }
+    return false;
+}
+
+private Unit CloseGap(ref Span<byte> tags, ref Span<byte> entries, usize start)
+    requires tags.CanRead && tags.CanWrite && entries.CanRead && entries.CanWrite
+    requires tags.Disjoint(entries) && start < tags.Length
+{
+    let capacity = tags.Length;
+    var hole = start;
+    var pos = Next(start, capacity);
+    var remaining = capacity;
+    while (0usize < remaining)
+        invariant tags.CanRead
+        invariant tags.CanWrite
+        invariant entries.CanRead
+        invariant entries.CanWrite
+        decreases remaining
+    {
+        if (1usize < remaining && pos < tags.Length && hole < tags.Length && tags[pos] != 0u8)
+        {
+            if (ShiftEntry(ref entries, capacity, hole, pos))
+            {
+                tags[hole] = tags[pos];
+                hole = pos;
+            }
+            pos = Next(pos, capacity);
+            remaining = remaining - 1usize;
+        }
+        else
+        {
+            if (hole < tags.Length)
+            {
+                tags[hole] = 0u8;
+            }
+            remaining = 0usize;
+        }
+    }
+    return ();
+}
+
+/// Copy the removed value to prior and close the gap. A miss leaves all arguments unchanged.
+public bool Remove(ref Span<byte> tags, ref Span<byte> entries, ref usize count, u32 key, ref u32 prior)
+    ~> writes(tags, entries, count, prior)
+    requires tags.CanRead && tags.CanWrite && entries.CanRead && entries.CanWrite && tags.Disjoint(entries)
+    requires count <= tags.Length && tags.Length <= entries.Length / 8usize
+    ensures (let pos = Probe(in old(tags), in old(entries), key, Mix(key), false) in let offset = pos.WrappingMul(8usize).WrappingAdd(4usize) in result == (0usize < old(count) && pos < old(tags).Length && offset <= old(entries).Length && 4usize <= old(entries).Length - offset))
+    ensures result ==> count == old(count) - 1usize
+    ensures result ==> (let pos = Probe(in old(tags), in old(entries), key, Mix(key), false) in prior == ReadWord(in old(entries), pos.WrappingMul(8usize).WrappingAdd(4usize)))
+    ensures !result ==> count == old(count) && prior == old(prior)
+    ensures (forall (usize i) when !result && i < tags.Length => tags[i] == old(tags)[i])
+    ensures (forall (usize i) when !result && i < entries.Length => entries[i] == old(entries)[i])
+{
+    let pos = Probe(in tags, in entries, key, Mix(key), false);
+    let offset = pos.WrappingMul(8usize).WrappingAdd(4usize);
+    if (0usize < count && pos < tags.Length && offset <= entries.Length && 4usize <= entries.Length - offset)
+    {
+        prior = ReadWord(in entries, offset);
+        CloseGap(ref tags, ref entries, pos);
+        count = count - 1usize;
+        return true;
+    }
+    return false;
+}

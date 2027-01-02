@@ -9,4 +9,4 @@ inputs = []
 "Client.Quantiles" = "Quantiles.hf"
 
 [dependencies]
-rank = "v1"
+fenwick-tree = "v1"

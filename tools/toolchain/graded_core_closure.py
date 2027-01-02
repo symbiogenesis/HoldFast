@@ -169,7 +169,7 @@ def _provider_gallina(root: Path, relative: str) -> bytes:
 
 def bounded_bytes_gallina(root: Path) -> bytes:
     """Build the [collection laws](../rocq/bounded_collections.v) against the public provider alone."""
-    return _provider_gallina(root, "stdlib/collections/Bytes.hf")
+    return _provider_gallina(root, "stdlib/collections/bounded-collections/Bytes.hf")
 
 
 def fifo_jobs_gallina(root: Path) -> bytes:

@@ -23,9 +23,10 @@ def _client() -> None:
                and not report.coverage["assumptions"], f"unaudited rank claims: {report.violations}")
         covered = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
-        expected = {("Collections.Rank", name) for name in ("Clear", "Build", "Prefix", "Count", "Add", "Remove", "Select")}
+        operations = ("Clear", "Build", "PrefixSum", "RangeSum", "Add", "Remove", "SelectByRank")
+        expected = {("Collections.FenwickTree", name) for name in operations}
         expected.add(("Client.Quantiles", "UpperMedian"))
-        expected.update(("Math.Wire32", name) for name in ("ReadLittleEndian32", "WriteLittleEndian32"))
+        expected.update(("Core.UInt32Codec", name) for name in ("ReadLittleEndian32", "WriteLittleEndian32"))
         ensure(expected <= covered, f"missing rank proofs: {expected - covered}")
 
 
@@ -39,7 +40,7 @@ def _instrument(unit: sync_lowering.LoweredModule) -> sync_lowering.LoweredModul
 
 
 def _lower(workspace: Path) -> sync_lowering.LoweredModule:
-    unit, _ = lower_pair("rank", "Collections.Rank", "Math.Wire32",
+    unit, _ = lower_pair("fenwick-tree", "Collections.FenwickTree", "Core.UInt32Codec",
                          {"ReadLittleEndian32": 1, "WriteLittleEndian32": 1}, workspace=workspace)
     return unit
 
@@ -49,9 +50,9 @@ def _native() -> None:
     driver = (TOOLS / "tests/fixtures/rank.c").read_text(encoding="utf-8")
     unit = _lower(library)
     with temporary_directory() as workspace:
-        for package in ("rank", "wire32"):
-            shutil.copytree(library / package, workspace / package)
-        path = workspace / "rank/Rank.hf"
+        for package in (Path("collections/fenwick-tree"), Path("core/uint32-codec")):
+            shutil.copytree(library / package, workspace / package.name)
+        path = workspace / "fenwick-tree/FenwickTree.hf"
         source = path.read_bytes()
         site = b"if (block <= remaining)"
         ensure(source.count(site) == 1, "missing rank selection decision")
@@ -62,7 +63,7 @@ def _native() -> None:
     # A strict comparison loses zero-count blocks exactly at a rank boundary.
     with raises(RuntimeError) as error:
         sync_lowering.verify_lowered_c(_instrument(mutant), driver)
-    ensure("C11 execution exited 1 at -O0" in str(error.exception) and "Select(" in str(error.exception),
+    ensure("C11 execution exited 1 at -O0" in str(error.exception) and "SelectByRank(" in str(error.exception),
            str(error.exception))
 
 
