@@ -2,8 +2,10 @@
 """Check the generated GitHub Pages artifact, including its Markdown articles."""
 
 import json
+import re
 from dataclasses import dataclass
 from functools import cache
+from graphlib import TopologicalSorter
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from typing import override
@@ -306,6 +308,28 @@ def _check_breadcrumbs(route: str, page: _Page, trail: object) -> None:
            f"{url}: structured breadcrumbs differ from the visible links")
 
 
+def _compiler_modules() -> None:
+    files = _artifact()
+    graph: dict[str, set[str]] = {}
+    pending = ["app.mjs"]
+    while pending:
+        path = pending.pop()
+        if path in graph:
+            continue
+        ensure(path in files and files[path].content_type.startswith("text/javascript"), f"missing module {path}")
+        imports = re.findall(r'^import [^;]+? from "([^"]+)";', files[path].body.decode(), re.MULTILINE)
+        graph[path] = set()
+        for specifier in imports:
+            target = urljoin(path, specifier)
+            ensure(specifier.startswith("./") and target.startswith("compiler/"), f"{path} imports {specifier}")
+            graph[path].add(target)
+            pending.append(target)
+    expected = {name for name in files if name.startswith("compiler/") and name.endswith(".mjs")}
+    ensure(set(graph) == expected | {"app.mjs"}, "published unreachable compiler module")
+    ensure(not graph["compiler/scalar.mjs"], "portable rules must be independent of the browser adapter")
+    ensure(len(tuple(TopologicalSorter(graph).static_order())) == len(graph), "cyclic compiler modules")
+
+
 def _page_assets_and_structured_data() -> None:
     files = _artifact()
     template = (_ROOT / "docs/index.html").read_bytes()
@@ -535,6 +559,7 @@ def _sitemap_and_preview() -> None:
 def cases() -> list[Case]:
     return [Case("crawlable-playground-pages-and-links", _published_pages),
             Case("all-canonical-pages-reachable-from-home", _crawl_from_home),
+            Case("published-compiler-module-graph", _compiler_modules),
             Case("playground-page-assets-and-structured-data", _page_assets_and_structured_data),
             Case("markdown-site-tables-code-and-links", _markdown_rendering),
             Case("agent-index-and-markdown-alternates", _agent_discovery),

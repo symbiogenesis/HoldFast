@@ -31,6 +31,7 @@ from toolchain import (
     markdown,
     markguard_pin,
     parser,
+    scalar_codegen,
     solver_ledger,
 )
 from toolchain.ast import DiagnosticRule
@@ -507,7 +508,9 @@ def _playground_asset_findings(root: Path, loaded: corpus.Corpus, *, native_exam
 
     if highlight.LEXER in indexed:
         try:
-            findings.extend(f"{app_rel}: {issue}" for issue in _playground_keywords(root, app_text))
+            grammar_path = "docs/compiler/grammar.mjs"
+            grammar = (root / grammar_path).read_text(encoding="utf-8") if grammar_path in indexed else app_text
+            findings.extend(f"{app_rel}: {issue}" for issue in _playground_keywords(root, grammar))
         except (OSError, ValueError, RecursionError) as err:
             findings.append(f"{app_rel}: cannot verify HOLDFAST_GRAMMAR against {highlight.LEXER}: {err}")
 
@@ -562,6 +565,12 @@ def javascript_findings(
     """Check JavaScript syntax, scope, and the playground asset contracts."""
     paths = [rel for rel in loaded.tracked if rel.endswith((".mjs", ".js"))]
     findings = javascript.lint_findings(root, paths)
+    if "tools/toolchain/scalar.py" in loaded.indexed:
+        try:
+            if scalar_codegen.OUTPUT not in loaded.indexed or not scalar_codegen.prepare(root, check=True):
+                findings.append(f"{scalar_codegen.OUTPUT}: stale or missing. Run python tools/run.py prepare scalar")
+        except (OSError, ValueError) as error:
+            findings.append(f"{scalar_codegen.OUTPUT}: {error}")
     findings.extend(_playground_asset_findings(root, loaded, native_examples=native_examples))
     return findings
 

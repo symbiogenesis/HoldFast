@@ -69,7 +69,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("typecheck", "toolchain.cli.typecheck",
             "the tools' own Python, under two pinned checkers"),
     Command("prepare", "toolchain.cli.prepare",
-            "format selected Python or Markdown files with locked tools, without builds"),
+            "refresh generated files or format selected Python or Markdown files"),
     Command("dependencies", "toolchain.cli.dependencies",
             "audit repository dependencies and optionally apply validated upgrades", environment="runtime"),
     Command("test", "toolchain.cli.test",

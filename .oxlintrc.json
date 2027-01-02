@@ -7,7 +7,7 @@
   },
   "overrides": [
     {
-      "files": ["docs/app.mjs"],
+      "files": ["docs/app.mjs", "docs/compiler/*.mjs"],
       "env": {"browser": true}
     },
     {

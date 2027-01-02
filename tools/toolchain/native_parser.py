@@ -29,7 +29,7 @@ _EXPR_DRIVER = "tools/toolchain/parser/expressions_driver.c"
 _INPUTS = (
     _GRAMMAR, _DRIVER, _DECLARATIONS, _DECL_DRIVER, _TYPES, _TYPE_DRIVER, _EXPRESSIONS, _EXPR_DRIVER,
     "tools/toolchain/native_parser.py", "tools/toolchain/sync_lowering.py",
-    "tools/toolchain/ast.py", "tools/toolchain/__init__.py", "tools/toolchain/migration.py",
+    "tools/toolchain/ast.py", "tools/toolchain/__init__.py", "tools/toolchain/scalar.py", "tools/toolchain/migration.py",
     *parser.INPUT_PATHS, "tools/toolchain/surface_syntax.py",
 )
 

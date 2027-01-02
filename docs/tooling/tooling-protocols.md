@@ -94,6 +94,53 @@ finding must match the requested source digest.
 | [Publication](#compiler-inspection-api) | Bind exports to the producer and current inputs. The language server owns document versions and UTF-16 edits. The [SARIF exporter](#qualified-pure-batch-sarif) owns batch outcomes and byte regions. |
 | [Lowering](#retained-lowering-snapshots) | Relate authored spans to emitted operations. Runtime locations additionally require [image and ABI evidence](#dwarf-native-debug-information). |
 
+### Portable scalar rules
+
+The [scalar rules](../../tools/toolchain/scalar.py) own the common
+`Nat` and `bool` decisions. Native Python calls them directly. The Playground
+imports [generated JavaScript](../compiler/scalar.mjs) from the same functions.
+These rules decide operator types, argument labels, arithmetic results,
+comparison facts, lower bounds, guard sufficiency and pure Gallina terms.
+A host supplies the resolved operands and attaches failures to source sites.
+A rule can ask for a closed operand only when the available facts do not
+suffice. That request spends the caller's evaluation budget.
+
+Keep source checking distinct from reduction of existing proof terms.
+For example, the source needs evidence of a nonzero divisor before emitting
+`a % b`. In the [mathematical reducer](../../tools/toolchain/elaborate_whnf.py)
+Gallina still defines `a % 0` as `a`. The
+[arithmetic controls](../../tools/tests/test_holdfast_scalar.py) exercise
+both interpretations. Only [kernel replay](elaboration-prototype.md#elaboration-boundary)
+can establish proof acceptance.
+
+The [emitter](../../tools/toolchain/scalar_codegen.py) translates a small
+set of Python expressions and conditional returns at development time.
+Use exact naturals, Boolean values, ASCII terms and explicit unknowns.
+JavaScript uses `BigInt` for naturals. Division and remainder assume
+nonnegative inputs. Keep host objects, proof terms, source locations
+and effects outside this interface. Run `python tools/run.py prepare scalar`
+after editing a rule. The [portable gate](../../tools/README.md#validation-profiles)
+requires an exact match. The browser executes the shipped ES module without
+a Python runtime or an external service.
+
+The [browser adapter](playground.md#dependent-mathematics-increment)
+selects a checking path for a complete buffer. Pure evaluation uses the
+signatures and constants from that successful check. A change of source
+invalidates that snapshot. The mathematical preview has a separate syntax
+tree and limited type information. Native elaboration owns dependent
+unification, loans and proof evidence.
+
+The design follows [Gleam's compiler and browser adapter](https://github.com/gleam-lang/gleam/blob/main/compiler-wasm/src/lib.rs),
+[TypeScript's control-flow analysis](https://www.typescriptlang.org/docs/handbook/2/narrowing.html#control-flow-analysis)
+and [Rust's diagnostic tests](https://rustc-dev-guide.rust-lang.org/tests/ui.html).
+HoldFast keeps the checked native parser boundary and the offline Playground.
+The [conformance suite](../../tools/tests/test_holdfast_browser_conformance.py)
+compares source hashes, values, complete pure translations and located
+refusals through the public interfaces. It also checks shared scalar values
+in wider preview syntax. Independent
+[expected terms and values](../../tools/tests/test_holdfast_expressions.py)
+protect against a common error in both hosts.
+
 ### Rechecking after an edit
 
 A [pure declaration](../../tools/toolchain/__init__.py) can use only earlier

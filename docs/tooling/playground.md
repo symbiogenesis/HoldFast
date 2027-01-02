@@ -130,8 +130,8 @@ Pygments handles other recognized languages. Unlabeled and `text` render plain.
 
 Build into a new directory with `python tools/run.py holdfast-site --output out/site`.
 To reproduce the Pages artifact, prepare Monaco and add `--require-monaco --minify`
-to the build command. The builder uses the pinned esbuild to minify the app module
-and both assembled stylesheets. It compacts HTML indentation after rendering each
+to the build command. The builder uses the pinned esbuild to minify the app, its compiler
+modules and both assembled stylesheets. It compacts HTML indentation after rendering each
 page, preserving code examples and the embedded license notice. The native
 playground builds on first request and serves from memory.
 [Tool commands](../../tools/README.md#commands)
@@ -173,10 +173,26 @@ report, including `HoldFast programming language`, `HoldFast tutorial`,
 
 ## Dependent mathematics increment
 
-**Browser** checks pure `Nat` and `bool` modules and translates them to
-Gallina. For supported mathematical examples it evaluates expressions and
-shows the locations of unchecked proof obligations. Evaluating a closed
-assertion can expose a false result.
+**Browser** checks [pure modules](pure-prototype.md#source-fragment) in
+declaration order and translates them to Gallina. A pure type, name or
+required-static error stops compilation. The Console evaluates pure
+expressions against the same checked declarations. Wider syntax and
+unresolved mathematical builtins use the mathematical preview.
+Both paths use the [shared scalar rules](tooling-protocols.md#portable-scalar-rules).
+
+The [preview checker](../compiler/math-check.mjs) visits both branches,
+short-circuited operands, match arms, loops and contracts without choosing
+sample arguments. It checks names, binding scopes and known types. For
+example, a numeric return in a Boolean function is an error even if it
+appears only when the argument equals 37. The checker leaves unknown types
+and symbolic indices to the native elaborator. It cannot establish general
+arithmetic preconditions, exhaustive nested patterns or proof validity.
+
+The [evaluator](../compiler/math-eval.mjs) follows a concrete path when you
+run a call. Compilation can also reduce closed definitions and assertions
+without supplied arguments. A false closed assertion can stop the preview.
+A successful preview shows the locations of unchecked proof obligations
+and supplies no Gallina translation.
 
 Browser mode can update a local `var`. It cannot write back to a caller's
 storage, so it refuses to evaluate calls that use
