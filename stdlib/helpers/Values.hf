@@ -29,34 +29,22 @@ public definition Result<T, F> MapError<T, E, F>(Result<T, E> item, Fn(E) -> F t
 /// Success passes through regardless of the chosen error conversion.
 public lemma PreserveSuccess<T, E, F>(T value, Fn(E) -> F transform)
     ensures MapError(Ok<T, E>(value), transform) == Ok<T, F>(value)
-proof
-{
-    assert MapError(Ok<T, E>(value), transform) == Ok<T, F>(value);
-}
+proof {}
 
 /// Failure carries exactly the mapped payload.
 public lemma TransformError<T, E, F>(E error, Fn(E) -> F transform)
     ensures MapError(Err<T, E>(error), transform) == Err<T, F>(transform(error))
-proof
-{
-    assert MapError(Err<T, E>(error), transform) == Err<T, F>(transform(error));
-}
+proof {}
 
 /// A missing value never invokes the transformation.
 public lemma Missing<T, U>(Fn(T) -> U transform)
     ensures MapOption(None<T>, transform) == (None<U>)
-proof
-{
-    assert MapOption(None<T>, transform) == (None<U>);
-}
+proof {}
 
 /// Mapping a failure preserves its exact payload.
 public lemma PreserveError<T, U, E>(E error, Fn(T) -> U transform)
     ensures MapResult(Err<T, E>(error), transform) == Err<U, E>(error)
-proof
-{
-    assert MapResult(Err<T, E>(error), transform) == Err<U, E>(error);
-}
+proof {}
 
 /// Chain optional operations. A missing input skips the next operation.
 public definition Option<U> BindOption<T, U>(Option<T> item, Fn(T) -> Option<U> next) => match (item)
@@ -89,6 +77,34 @@ proof {}
 public lemma BindErr<T, U, E>(E error, Fn(T) -> Result<U, E> next)
     ensures BindResult(Err<T, E>(error), next) == Err<U, E>(error)
 proof {}
+
+/// Choose the first present value. Two missing inputs leave the result absent.
+public definition Option<T> FirstSome<T>(Option<T> item, Option<T> fallback) => match (item)
+{
+    None => fallback, Some(value) => item,
+};
+
+/// A present input wins even if the fallback also contains a value.
+public lemma FirstSomePresent<T>(T value, Option<T> fallback)
+    ensures FirstSome(Some(value), fallback) == Some(value)
+proof {}
+
+/// A missing input preserves the entire fallback, including absence.
+public lemma FirstSomeMissing<T>(Option<T> fallback)
+    ensures FirstSome(None<T>, fallback) == fallback
+proof {}
+
+/// Grouping a chain of fallbacks never changes which value wins.
+public lemma FirstSomeChain<T>(Option<T> first, Option<T> second, Option<T> last)
+    ensures FirstSome(first, FirstSome(second, last)) == FirstSome(FirstSome(first, second), last)
+proof
+{
+    match (first)
+    {
+        Some(x) => assert Some(x) == Some(x);
+        None => assert FirstSome(second, last) == FirstSome(second, last);
+    }
+}
 
 /// Use the fallback only for an absent value.
 public definition T OptionOr<T>(Option<T> item, T fallback) => match (item)
@@ -132,10 +148,7 @@ public definition Option<Result<u8, ConversionError>> Narrow(Option<u16> item) =
 /// Return absence as a success and keep the original error if a present value failed.
 public definition Result<Option<T>, E> Transpose<T, E>(Option<Result<T, E>> item) => match (item)
 {
-    None => Ok<Option<T>, E>(None<T>), Some(entry) => match (entry)
-    {
-        Ok(value) => Ok<Option<T>, E>(Some(value)), Err(error) => Err<Option<T>, E>(error),
-    },
+    None => Ok<Option<T>, E>(None<T>), Some(entry) => MapResult(entry, value => Some(value)),
 };
 
 /// An absent input has no error.

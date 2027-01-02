@@ -37,7 +37,9 @@ when it needs an inherited route.
 - `ExactWins` establishes precedence of an exact binding.
   `LongestCorrect` equates one downward pass carrying the last match with
   `Deepest`, a specification which checks descendants before falling back
-  on the way up.
+  on the way up. Both use `Prefer`, which calls
+  [`Math.Values.FirstSome`](../helpers/Values.hf). Its `FirstSomeChain` law
+  lets the proof regroup fallbacks without changing their priority.
 - `RemoveSingleton` proves that deleting the only binding after insertion
   into an empty tree restores the empty constructor.
 
