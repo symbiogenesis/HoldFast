@@ -157,6 +157,33 @@ def _check_q35(directory: Path, report: Report, source: Report, pin: Report) -> 
             raise ValueError(f"incomplete Q35 cases for {name}")
 
 
+def _clean_staging(lane: Path, revision: str, previous: str) -> None:
+    """Discard only the Q35 preflight copies, after comparing them with the retained originals."""
+    manifest = packet_bundle.subject(lane, "q35-staging/staging.json")
+    staging = manifest.parent
+    record = _read(manifest)
+    bundles = _object(record["bundles"])
+    if (record["schema"] != "verifiedos-holdfast-pin-staging/1"
+            or record["target_revision"] != revision or record["previous_revision"] != previous
+            or bundles.keys() != {"q35"}):
+        raise ValueError("unexpected FreeHold staging record")
+    name = str(_object(bundles["q35"])["bundle_name"])
+    if not re.fullmatch(rf"holdfast-q35-{re.escape(revision[:7])}-[0-9]{{8}}", name):
+        raise ValueError("unexpected Q35 staging directory")
+    copies = [packet_bundle.subject(staging, f"{name}/{member}")
+              for member in ("report.json", "emitter-tests.log", "tag-outcomes-tests.log")]
+    bundle = staging / name
+    if (set(staging.iterdir()) != {manifest, bundle} or set(bundle.iterdir()) != set(copies)
+            or any(file_sha256(copy) != file_sha256(packet_bundle.subject(lane, f"q35/{copy.name}"))
+                   for copy in copies)):
+        raise ValueError("unexpected or changed Q35 staging files")
+    for copy in copies:
+        copy.unlink()
+    bundle.rmdir()
+    manifest.unlink()
+    staging.rmdir()
+
+
 def _bundle(lane: Path, revision: str, base: str, printed: Report) -> Report:
     evidence = lane / "evidence"
     bundle = packet_bundle.subject(evidence, "bundle.json")
@@ -322,9 +349,12 @@ def _prepare(root: Path, args: argparse.Namespace) -> int:
                 if (file_sha256(checks / f"{step['name']}.out") != step["stdout_sha256"]
                         or file_sha256(checks / f"{step['name']}.log") != step["stderr_sha256"]):
                     raise ValueError(f"changed review logs for {step['name']}")
-            state["prepared"] = _bundle(lane, revision, base, _read(checks / "pilot.out"))
-            state["status"] = "prepared" if ready else "baseline-failed"
-            print(json.dumps(state["prepared"], sort_keys=True))
+            prepared = _bundle(lane, revision, base, _read(checks / "pilot.out"))
+            if ready:
+                _clean_staging(lane, revision, str(pin["revision"]))
+                state["removed"] = ["q35-staging"]
+            state.update(prepared=prepared, status="prepared" if ready else "baseline-failed")
+            print(json.dumps(prepared, sort_keys=True))
             return int(not ready)
 
 

@@ -813,6 +813,13 @@ change, review the diff before passing `--acknowledge-license-change`.
    both supplemental groups. The driver checks the combined index and
    [ten retained histories](#protected-packet-histories), then records
    their digests. It rechecks inputs and logs before reporting success.
+5. After all checks pass, the driver compares the staged Q35 report and
+   test logs with the originals in `q35/`. It removes the duplicate files
+   and their staging manifest under the lane lock and records
+   `q35-staging` in `coordination.json` under `removed`. Unexpected files,
+   redirected paths or mismatched copies stop cleanup. The driver keeps
+   the originals, `checks/` and all [replay inputs](#preparing-a-new-pilot).
+   It leaves earlier reviews and FreeHold's retained evidence untouched.
 
 Read `coordination.json` in the lane for the input identities, commands,
 times, return codes and output hashes. See `checks/` for each command's
