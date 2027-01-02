@@ -6181,14 +6181,17 @@ function readLocal(env, name) {
   return local?.__kind === "binding" ? local.value : local;
 }
 
-function writeLocal(env, name, value, site) {
+function writableLocal(env, { name, site }) {
+  if (!env.has(name)) throw new HoldFastError("name", site.line, site.column, `unknown variable '${name}'`);
   const binding = env.get(name);
-  if (binding?.__kind === "binding") {
-    if (!binding.mutable) throw new HoldFastError("type", site.line, site.column, `immutable binding '${name}'`);
-    binding.value = value;
-  } else {
-    env.set(name, value);
+  if (binding?.__kind !== "binding") {
+    throw new HoldFastError("type", site.line, site.column, `cannot assign to immutable binding '${name}'; declare it with 'var' or 'ref'`);
   }
+  return binding;
+}
+
+function bindParameter(env, { name, mode }, value) {
+  env.set(name, mode === "ref" || mode === "out" ? { __kind: "binding", value } : value);
 }
 
 class MathElaborator {
@@ -6385,7 +6388,7 @@ class MathElaborator {
         }
         if (stmt.name !== "_") {
           // A nested block copies the scope but shares the storage of an outer var.
-          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", mutable: true, value: bindingValue } : bindingValue);
+          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", value: bindingValue } : bindingValue);
         }
         continue;
       }
@@ -6431,9 +6434,6 @@ class MathElaborator {
             for (const [bindingName, bindingValue] of patternMatch.bindings.entries()) armEnv.set(bindingName, bindingValue);
             const blockResult = this.evalBlock(arm.body, armEnv);
             if (blockResult.returned) return blockResult;
-            for (const [bindingName, bindingValue] of armEnv.entries()) {
-              if (localEnv.has(bindingName) && !patternMatch.bindings.has(bindingName)) localEnv.set(bindingName, bindingValue);
-            }
             break;
           }
         }
@@ -6469,8 +6469,8 @@ class MathElaborator {
         for (let cur = low; cur < high; cur += 1n) {
           this.step(stmt.site);
           const value = vector ? vector.items[Number(cur)] : cur;
-          loopEnv.set(stmt.binder.text, { __kind: "binding", mutable: false, value });
-          if (stmt.index) loopEnv.set(stmt.index.text, { __kind: "binding", mutable: false, value: cur });
+          loopEnv.set(stmt.binder.text, value);
+          if (stmt.index) loopEnv.set(stmt.index.text, cur);
           const blockResult = this.evalBlock(stmt.body, loopEnv);
           if (blockResult.returned) return blockResult;
         }
@@ -6496,22 +6496,17 @@ class MathElaborator {
           throw new HoldFastError("unsupported", stmt.site.line, stmt.site.column,
             "field and indexed assignments require the native compiler");
         }
-        const name = stmt.target.name;
-        if (!localEnv.has(name)) {
-          throw new HoldFastError("name", stmt.site.line, stmt.site.column, `unknown variable '${name}'`);
-        }
-        const value = this.evalExpr(stmt.op === "=" ? stmt.value : {
+        const binding = writableLocal(localEnv, stmt.target);
+        binding.value = this.evalExpr(stmt.op === "=" ? stmt.value : {
           kind: "binary", op: stmt.op[0], left: stmt.target, right: stmt.value, site: stmt.site,
         }, localEnv);
-        writeLocal(localEnv, name, value, stmt.site);
         continue;
       }
       if (stmt.kind === "expr_stmt") {
         const value = this.evalExpr(stmt.expr, localEnv);
         const callee = stmt.expr.callee;
-        if (value?.__kind === "builder" && callee?.member === "Write" &&
-            callee.object.kind === "name" && localEnv.has(callee.object.name)) {
-          writeLocal(localEnv, callee.object.name, value, stmt.site);
+        if (value?.__kind === "builder" && callee?.member === "Write" && callee.object.kind === "name") {
+          writableLocal(localEnv, callee.object).value = value;
         }
       }
     }
@@ -7183,7 +7178,7 @@ class MathElaborator {
               }
             }
           }
-          callEnv.set(param.name, argumentValue);
+          bindParameter(callEnv, param, argumentValue);
         }
         for (const precondition of decl.contracts.requires) {
           this.checkContract(precondition, callEnv, `precondition of '${decl.name}' failed`, expr);
@@ -7350,7 +7345,7 @@ class MathElaborator {
             if (generic.mode !== "type") env.set(generic.name, 2n);
           }
           for (const param of decl.parameters) {
-            env.set(param.name, this.sampleValueForType(param.type, env));
+            bindParameter(env, param, this.sampleValueForType(param.type, env));
           }
           if (decl.body && !decl.contracts.requires.length) {
             const blockResult = this.evalBlock(decl.body, env);

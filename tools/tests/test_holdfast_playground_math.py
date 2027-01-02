@@ -1226,6 +1226,19 @@ for (const [loop, value] of [
   const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum()", valueType: "Nat" });
   if (!result.ok || result.value !== value) throw new Error(`Loop result changed: ${JSON.stringify(result)}`);
 }
+for (const statement of [
+  "let x = 2; x = 4;",
+  "const Nat x = 2; x += 1;",
+  "let (x, y) = (1, 2); x = y;",
+  "item = 4;",
+  'let TextBuilder<4> x = TextBuilder.Empty(); x.Write($"ab");',
+]) {
+  const source = `module Bindings; public Nat F(Nat item) { var total = 0; ${statement} return total; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== "type" || !result.error.message.includes("immutable binding")) {
+    throw new Error(`Browser accepted a write to an immutable binding in ${statement}: ${JSON.stringify(result)}`);
+  }
+}
 for (const [update, kind] of [["total -= 1", "type"], ["total += total", "limit"]]) {
   const source = `module Limit; public Nat Sum() { var total = 1; foreach (let i in 0..900) { ${update}; } return total; }`;
   const result = await mod.browserApi("/api/compile", { source });
