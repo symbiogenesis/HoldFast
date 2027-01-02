@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: Apache-2.0
+module Collections.Deque;
+
+private usize PreviousSlot(usize capacity, usize head)
+    requires 0usize < capacity && head <= capacity
+{
+    return if (0usize < head) head - 1usize
+    else capacity - 1usize;
+}
+
+/// Prepend a byte in constant time. A full ring preserves its head, count and storage.
+public bool PushFront(ref Span<byte> items, ref usize head, ref usize count, byte value)
+    ~> writes(items, head, count)
+    requires items.CanRead && items.CanWrite && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (old(count) < items.Length)
+    ensures result ==> head == PreviousSlot(old(items).Length, old(head))
+    ensures result ==> count == old(count) + 1usize
+    ensures !result ==> head == old(head) && count == old(count)
+    ensures items == (if (old(count) < old(items).Length) old(items).Write(head, value)
+else old(items))
+{
+    if (count < items.Length)
+    {
+        head = PreviousSlot(items.Length, head);
+        items[head] = value;
+        count = count + 1usize;
+        return true;
+    }
+    return false;
+}
+
+private byte LastInRun(in Span<byte> items, usize length)
+    requires items.CanRead && 0usize < length && length <= items.Length
+{
+    return items[length - 1usize];
+}
+
+// Address the two runs separately so head plus offset never overflows.
+private byte LastByte(in Span<byte> items, usize head, usize count)
+    requires items.CanRead && head <= items.Length && 0usize < count && count <= items.Length
+{
+    let untilEnd = items.Length - head;
+    if (count <= untilEnd)
+    {
+        let suffix = items.Slice(head, count);
+        return LastInRun(in suffix, count);
+    }
+    return LastInRun(in items, count - untilEnd);
+}
+
+/// Copy the last byte in constant time. An empty ring preserves value.
+public bool Back(in Span<byte> items, usize head, usize count, ref byte value)
+    ~> reads(items), writes(value)
+    requires items.CanRead && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (0usize < count)
+    ensures result ==> value == LastByte(in items, head, count)
+    ensures !result ==> value == old(value)
+{
+    if (0usize < count)
+    {
+        value = LastByte(in items, head, count);
+        return true;
+    }
+    return false;
+}
+
+/// Remove the last byte in constant time. An empty ring preserves count and value.
+public bool PopBack(in Span<byte> items, usize head, ref usize count, ref byte value)
+    ~> reads(items), writes(count, value)
+    requires items.CanRead && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (0usize < old(count))
+    ensures result ==> count == old(count) - 1usize && value == LastByte(in items, head, old(count))
+    ensures !result ==> count == old(count) && value == old(value)
+{
+    if (0usize < count)
+    {
+        value = LastByte(in items, head, count);
+        count = count - 1usize;
+        return true;
+    }
+    return false;
+}
