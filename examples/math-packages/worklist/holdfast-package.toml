@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "worklist"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Tasks.Worklist" = "Worklist.hf"
+
+[dependencies]
+chunks = "v1"
+queues = "v1"

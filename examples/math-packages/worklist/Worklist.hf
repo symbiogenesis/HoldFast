@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+module Tasks.Worklist;
+
+import Math.Chunks;
+
+import Math.Queues;
+
+/// Add a batch of newly discovered tasks, then claim the oldest available task.
+public definition Queues.Removal<Nat> Claim(Queues.Queue<Nat> pending, Chunks.Chain<Nat> batch) => Queues.Dequeue<Nat>(Queues.EnqueueAll<Nat>(pending, batch));
+
+/// Old tasks precede the batch, including when either part is empty.
+public theorem ClaimOrder(Queues.Queue<Nat> pending, Chunks.Chain<Nat> batch)
+    ensures Queues.Restore<Nat>(Claim(pending, batch)) == Chunks.Append<Nat>(Queues.Contents<Nat>(pending), batch)
+proof
+{
+    calc
+    {
+        Queues.Restore<Nat>(Claim(pending, batch));
+        == Queues.Contents<Nat>(Queues.EnqueueAll<Nat>(pending, batch)) by Queues.RemoveFirst<Nat>(Queues.EnqueueAll<Nat>(pending, batch));
+        == Chunks.Append<Nat>(Queues.Contents<Nat>(pending), batch) by Queues.AppendBatch<Nat>(pending, batch);
+    }
+}
+
+/// One prior offer leaves a single credit for its later transfer.
+public theorem ResumeBudget(Nat task, Chunks.Chain<Queues.Command<Nat>> commands)
+    ensures Queues.Work<Nat>(Queues.Enqueue<Nat>(Queues.New<Nat>(), task), commands) <= Queues.Budget<Nat>(commands) + 1
+proof
+{
+    let pending = Queues.Enqueue<Nat>(Queues.New<Nat>(), task);
+    calc
+    {
+        Queues.Work<Nat>(pending, commands);
+        <= Queues.Budget<Nat>(commands) + Queues.Potential<Nat>(pending) by Queues.WorkLimit<Nat>(pending, commands);
+        == Queues.Budget<Nat>(commands) + 1;
+    }
+}
+
+/// Claiming from two empty sources never invents a task.
+public theorem NoTasks()
+    ensures Claim(Queues.New<Nat>(), Chunks.Empty<Nat>()) == Queues.Vacant<Nat>()
+proof {}
+
+/// Start with two tasks, claim one, then schedule a retry with the same identifier.
+public definition Queues.Queue<Nat> Retry() => let tasks = Chunks.Link<Nat>(7, Chunks.Link<Nat>(8, Chunks.Empty<Nat>())) in Queues.Enqueue<Nat>(Queues.Remainder<Nat>(Claim(Queues.New<Nat>(), tasks)), 7);
+
+/// The task left in front runs before the retry, which must survive that removal.
+public theorem RetryOrder()
+    ensures Queues.Dequeue<Nat>(Retry()) == Queues.Taken<Nat>(8, Queues.Enqueue<Nat>(Queues.New<Nat>(), 7))
+    ensures Queues.Dequeue<Nat>(Queues.Remainder<Nat>(Queues.Dequeue<Nat>(Retry()))) == Queues.Taken<Nat>(7, Queues.New<Nat>())
+proof
+{
+    assert Queues.Dequeue<Nat>(Retry()) == Queues.Taken<Nat>(8, Queues.Enqueue<Nat>(Queues.New<Nat>(), 7));
+    assert Queues.Dequeue<Nat>(Queues.Remainder<Nat>(Queues.Dequeue<Nat>(Retry()))) == Queues.Taken<Nat>(7, Queues.New<Nat>());
+}
+
+/// Save three tasks before any worker has taken one.
+public definition Chunks.Chain<Queues.Command<Nat>> Offers() => Chunks.Link<Queues.Command<Nat>>(Queues.Offer<Nat>(7), Chunks.Link<Queues.Command<Nat>>(Queues.Offer<Nat>(8), Chunks.Link<Queues.Command<Nat>>(Queues.Offer<Nat>(9), Chunks.Empty<Queues.Command<Nat>>())));
+
+/// Two workers independently poll the same snapshot. Both reverse the rear.
+public definition Nat ForkWork() => let start = Queues.New<Nat>() in let saved = Queues.Run<Nat>(start, Offers()) in Queues.Work<Nat>(start, Offers()) + 2 * Queues.Cost<Nat>(saved, Queues.Poll<Nat>());
+
+/// These five operations exceed the ten units allowed for a single history.
+public theorem RepeatedTransfer()
+    ensures ForkWork() == 11
+proof {}
