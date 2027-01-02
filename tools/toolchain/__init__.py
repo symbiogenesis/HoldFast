@@ -643,6 +643,8 @@ class _Elaborator:
                 term = "(" + term + " " + " ".join(argument.gallina for argument in arguments) + ")"
             return self._bounded_expression(signature.result, term, arguments, site)
         rule = scalar.OPERATORS[name]
+        if len(arguments) != rule.arity:
+            raise _error("type", f"operator '{name}' expects {rule.arity} operand(s)", site)
         left = arguments[0]
         right = arguments[-1]
         message = scalar.operand_error(name, rule.operand, left.value_type, right.value_type)

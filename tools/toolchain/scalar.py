@@ -13,6 +13,7 @@ class Operator(NamedTuple):
     operand: Literal["Nat", "bool", "same"]
     result: Literal["Nat", "bool"]
     gallina: str = ""
+    arity: Literal[1, 2] = 2
 
 
 TYPES = {"Nat": "Corelib.Init.Datatypes.nat", "bool": "Corelib.Init.Datatypes.bool"}
@@ -32,7 +33,7 @@ OPERATORS = {
     ">=": Operator("Nat", "bool", "leb"),
     "==": Operator("same", "bool", "eqb"),
     "!=": Operator("same", "bool", "eqb"),
-    "!": Operator("bool", "bool"),
+    "!": Operator("bool", "bool", arity=1),
     "&&": Operator("bool", "bool"),
     "||": Operator("bool", "bool"),
 }

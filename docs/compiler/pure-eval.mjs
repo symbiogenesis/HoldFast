@@ -157,7 +157,7 @@ export class PureStaticEvaluator {
       return result;
     }
     const right = child(1);
-    if (scalar.scalarOperator(op).result === "bool") return scalar.comparison(op, left, right);
+    if (scalar.scalarOperator(op, 2).result === "bool") return scalar.comparison(op, left, right);
     const value = scalar.arithmetic(op, left, right);
     if (value === null) throw pureArithmeticError(item, left, right);
     return boundedNatural(value, item.site);

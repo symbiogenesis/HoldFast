@@ -24,6 +24,12 @@ export function vectorLengthMember(name, element = null) {
   return name === "Count" || (name === "ByteLength" && (!element || element === "Nat"));
 }
 
+export function unaryOperator(expr) {
+  const rule = scalarOperator(expr.op, 1);
+  if (!rule) mathFailure(expr, `unary '${expr.op}' requires a signed integer type in the native compiler`);
+  return rule;
+}
+
 function mathIndex(value) {
   return value == null ? null : { kind: "nat_index", value };
 }
@@ -332,26 +338,27 @@ export class MathChecker {
         this.condition(expr.body, bodyEnv, "quantified proposition");
         return MATH_BOOL;
       }
-      case "unary":
+      case "unary": {
+        const rule = unaryOperator(expr);
+        this.expect(mathType(rule.operand), this.expression(expr.operand, env), expr,
+                    `operator '${expr.op}' requires ${rule.operand}`);
+        return mathType(rule.result);
+      }
       case "binary": {
         const op = expr.op;
-        const rule = op === "==>" || op === "<==>" ? { operand: "bool", result: "bool" } : scalarOperator(op);
+        const rule = op === "==>" || op === "<==>" ? { operand: "bool", result: "bool" } : scalarOperator(op, 2);
         if (!rule) mathFailure(expr, `operator '${op}' requires the native compiler`, "unsupported");
         const expected = mathType(rule.operand);
         const message = `operator '${op}' requires ${rule.operand}`;
-        if (expr.kind === "unary") {
-          this.expect(expected, this.expression(expr.operand, env), expr, message);
+        // Only conjunction exports its true-path names. Implication keeps them local.
+        const scope = op === "&&" ? yes ?? new Map(env) : op === "==>" ? new Map(env) : null;
+        const left = this.expression(expr.left, env, scope);
+        const right = this.expression(expr.right, scope ?? env, op === "&&" ? scope : null);
+        if (rule.operand === "same") {
+          this.expect(left, right, expr, `operator '${op}' requires operands of matching types`);
         } else {
-          // Only conjunction exports its true-path names. Implication keeps them local.
-          const scope = op === "&&" ? yes ?? new Map(env) : op === "==>" ? new Map(env) : null;
-          const left = this.expression(expr.left, env, scope);
-          const right = this.expression(expr.right, scope ?? env, op === "&&" ? scope : null);
-          if (rule.operand === "same") {
-            this.expect(left, right, expr, `operator '${op}' requires operands of matching types`);
-          } else {
-            this.expect(expected, left, expr, message);
-            this.expect(expected, right, expr, message);
-          }
+          this.expect(expected, left, expr, message);
+          this.expect(expected, right, expr, message);
         }
         return mathType(rule.result);
       }

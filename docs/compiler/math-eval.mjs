@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as scalar from "./scalar.mjs";
 import { HoldFastError, MAX_NAT_VALUE, natArithmeticError, boundedNatural, isPascalCase, utf8Bytes } from "./source.mjs";
-import { INTEGER_FORMATS, MathChecker, vectorLengthMember, writableLoan } from "./math-check.mjs";
+import { INTEGER_FORMATS, MathChecker, unaryOperator, vectorLengthMember, writableLoan } from "./math-check.mjs";
 import { PURE_COMPARISON_OPERATORS } from "./pure-parser.mjs";
 import { tokenizeMathSource, MathParser, parseMathSyntax } from "./math-parser.mjs";
 
@@ -564,19 +564,12 @@ class MathElaborator {
       return this.evalExpr(expr.operand, env);
     }
     if (expr.kind === "unary") {
+      unaryOperator(expr);
       const operand = this.evalExpr(expr.operand, env);
-      if (expr.op === "!") {
-        if (typeof operand !== "boolean") {
-          throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '!' requires bool");
-        }
-        return !operand;
+      if (typeof operand !== "boolean") {
+        throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '!' requires bool");
       }
-      if (expr.op === "-") {
-        if (typeof operand !== "bigint") {
-          throw new HoldFastError("type", expr.site.line, expr.site.column, "operator '-' requires integer");
-        }
-        return -operand;
-      }
+      return scalar.logical(expr.op, operand, null);
     }
     if (expr.kind === "binary") {
       const op = expr.op;
@@ -628,7 +621,7 @@ class MathElaborator {
       if (typeof left !== "bigint" || typeof right !== "bigint") {
         throw new HoldFastError("type", expr.site.line, expr.site.column, `operator '${op}' requires Nat`);
       }
-      const rule = scalar.scalarOperator(op);
+      const rule = scalar.scalarOperator(op, 2);
       if (rule?.result === "bool") return scalar.comparison(op, left, right);
       if (rule?.result === "Nat") {
         const result = scalar.arithmetic(op, left, right);
