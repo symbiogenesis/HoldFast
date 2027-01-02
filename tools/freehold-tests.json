@@ -43,7 +43,7 @@
     "test_holdfast_freehold_inputs": 4,
     "test_holdfast_freehold_pilot": 2,
     "test_holdfast_freehold_readiness_cli": 7,
-    "test_holdfast_freehold_ready": 5,
+    "test_holdfast_freehold_ready": 6,
     "test_holdfast_frontend_correspondence": 5,
     "test_holdfast_grouped_matchers": 3,
     "test_holdfast_import_reads": 7,
