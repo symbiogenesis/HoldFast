@@ -49,6 +49,8 @@ def _check_native_sort() -> None:
             "HoldFast_PairedSort.holdfast_d30_Sort_ensures_0",
             "HoldFast_PairedSort.holdfast_d30_Sort_ensures_1",
             "HoldFast_PairedSort.holdfast_d30_Sort_ensures_2",
+            "HoldFast_PairedSort.holdfast_d30_Sort_ensures_3",
+            "HoldFast_PairedSort.holdfast_d30_Sort_ensures_4",
         ),
         module_name="HoldFast_PairedSort",
         prefix="holdfast-paired-sort-source-",

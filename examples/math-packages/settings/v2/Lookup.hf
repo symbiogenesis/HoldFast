@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 module Settings.Lookup;
 
-import Settings.PairedSort;
+import PairedSort;
 
 import Sequences.Search;
 
