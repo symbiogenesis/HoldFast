@@ -16,7 +16,8 @@ def _standalone() -> None:
         ensure(all(path.is_relative_to(LIBRARY) for path in closure.files), "library depends on outside sources")
         covered.update(closure.files)
     sources = set(LIBRARY.rglob("*.hf"))
-    ensure(sources and sources <= covered, f"unpackaged standard library sources: {sources - covered}")
+    ensure(bool(sources), "the standard library has no HoldFast sources")
+    ensure(sources <= covered, f"unpackaged standard library sources: {sources - covered}")
 
 
 def _reference() -> None:
