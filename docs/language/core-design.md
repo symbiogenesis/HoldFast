@@ -100,7 +100,7 @@ Two calls to `Bump(ref p)` in successive argument positions give 8 and 9.
 An explicit `in p` in the first position keeps a shared loan live through
 the call and prevents that nested write.
 
-The [elaborator](../../tools/toolchain/elaborate_statements.py)
+The [elaborator](../../tools/toolchain/elaborate_writes.py)
 uses each completed operand's writes when checking the next operand and
 computing the caller's final state. Only the selected `if` or `match` arm
 and reached short-circuit operands contribute writes.

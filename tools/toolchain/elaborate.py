@@ -19,20 +19,31 @@ from toolchain import StaticEvaluation, gallina_module_name, graded_source, loan
 from toolchain.ast import MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError, ValueType
 from toolchain.borrow_origins import ResultOutcome, ReturnOrigins
 from toolchain.elaborate_borrows import _BorrowMixin
+from toolchain.elaborate_branches import _BranchesMixin
 from toolchain.elaborate_contract_lints import _ContractLintsMixin
-from toolchain.elaborate_declarations import _DeclarationsMixin, _NatInduction, _ParsedEffects
+from toolchain.elaborate_data import _DataMixin
+from toolchain.elaborate_declarations import _DeclarationsMixin, _NatInduction
+from toolchain.elaborate_effects import _EffectsMixin, _ParsedEffects
+from toolchain.elaborate_emission import _EmissionMixin
+from toolchain.elaborate_expressions import _ExpressionsMixin
 from toolchain.elaborate_graded import _GradedMixin
 from toolchain.elaborate_holes import AssertionInspection, HoleInspection
+from toolchain.elaborate_indexing import _IndexingMixin
+from toolchain.elaborate_interfaces import _InterfacesMixin
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
+from toolchain.elaborate_loops import _LoopsMixin
+from toolchain.elaborate_members import _MembersMixin
+from toolchain.elaborate_operators import _OperatorsMixin
 from toolchain.elaborate_pairs import pair_prelude
-from toolchain.elaborate_patterns import _PatternsMixin
 from toolchain.elaborate_proofs import _ProofsMixin
+from toolchain.elaborate_propagation import _PropagationMixin
 from toolchain.elaborate_protocol import (
     _IDENTIFIER,
     _OPERATORS,
     _SurfaceSyntaxDecoder,
     syntax_nodes,
 )
+from toolchain.elaborate_scopes import _ScopesMixin
 from toolchain.elaborate_search import _SEARCH_PRELUDE, Search
 from toolchain.elaborate_solver import _SolverMixin
 from toolchain.elaborate_statements import _StatementsMixin
@@ -102,6 +113,8 @@ from toolchain.elaborate_types import (
     runtime_site,
 )
 from toolchain.elaborate_whnf import _WhnfMixin
+from toolchain.elaborate_word_proofs import _WordProofsMixin
+from toolchain.elaborate_writes import _WritesMixin
 from toolchain.elaboration_trace import Recorder as UnfoldingRecorder
 from toolchain.hashing import sha256_bytes
 from toolchain.import_reads import ClientRun
@@ -116,6 +129,10 @@ FRONTEND_SOURCES = (
     "elaborate_patterns.py", "elaborate_proofs.py", "elaborate_quantifiers.py", "elaborate_ranges.py", "elaborate_search.py",
     "elaborate_holes.py", "elaborate_existentials.py", "elaborate_statements.py", "elaborate_strings.py", "elaborate_solver.py",
     "elaborate_intrinsics.py", "elaborate_borrows.py", "elaborate_declarations.py", "elaborate_graded.py",
+    "elaborate_word_proofs.py", "elaborate_operators.py", "elaborate_indexing.py", "elaborate_members.py",
+    "elaborate_expressions.py", "elaborate_branches.py", "elaborate_propagation.py", "elaborate_writes.py",
+    "elaborate_scopes.py", "elaborate_loops.py", "elaborate_data.py", "elaborate_interfaces.py",
+    "elaborate_effects.py", "elaborate_emission.py",
     "elaborate_refinements.py",
     "elaborate_contract_lints.py", "elaborate_descriptor_lints.py", "elaborate_flow_lints.py",
     "elaborate_lints.py", "elaborate_resource_lints.py", "graded_domains.py", "graded_ir.py", "graded_lowerer.py",
@@ -172,15 +189,34 @@ class _Elaborator(
     _GradedMixin,
     _WhnfMixin,
     _BorrowMixin,
-    _PatternsMixin,
     _ProofsMixin,
-    _StatementsMixin,
-    _StringsMixin,
     _SolverMixin,
-    _IntrinsicsMixin,
     _ContractLintsMixin,
     _DeclarationsMixin,
+    _DataMixin,
+    _InterfacesMixin,
+    _EffectsMixin,
+    _EmissionMixin,
+    _StatementsMixin,
+    _BranchesMixin,
+    _PropagationMixin,
+    _WritesMixin,
+    _ScopesMixin,
+    _LoopsMixin,
+    _ExpressionsMixin,
+    _MembersMixin,
+    _OperatorsMixin,
+    _IndexingMixin,
+    _StringsMixin,
+    _IntrinsicsMixin,
+    _WordProofsMixin,
 ):
+    """Share one set of bindings, proof budgets and source locations across checking operations.
+
+    Each operation has a single owner. A specialization inherits the operation
+    it extends so dispatch never depends on the order of unrelated mixins.
+    """
+
     def __init__(self, protocol: _SurfaceSyntaxDecoder, *, _build_builtin_seed: bool = False) -> None:
         builtins = None if _build_builtin_seed else self._builtin_seed()
         self.protocol = protocol

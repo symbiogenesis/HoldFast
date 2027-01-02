@@ -18,6 +18,31 @@ The prototype supports type-valued parameters, definitional reduction and
 compositional constants. The metaprogramming design covers general descriptor
 reflection and generated declarations. [Metaprogramming](../extensions/metaprogramming.md)
 
+## Native checker organization
+
+The [mathematical elaborator](../../tools/toolchain/elaborate.py#_Elaborator)
+owns the checking context for one module, including binder identities, source
+locations and the remaining proof budget. Its components operate on that same
+context. For example, a write in an argument must reach both the next operand
+and the statement that contains the call.
+
+| Question | Owning components |
+| --- | --- |
+| What does a declaration introduce? | [Declarations and imports](../../tools/toolchain/elaborate_declarations.py), [records and unions](../../tools/toolchain/elaborate_data.py), [interfaces and witnesses](../../tools/toolchain/elaborate_interfaces.py), [effects](../../tools/toolchain/elaborate_effects.py) |
+| Which operation does an expression denote? | [Expressions](../../tools/toolchain/elaborate_expressions.py), [members and receivers](../../tools/toolchain/elaborate_members.py), [operators](../../tools/toolchain/elaborate_operators.py), [intrinsics](../../tools/toolchain/elaborate_intrinsics.py) |
+| Which paths reach the next statement? | [Blocks](../../tools/toolchain/elaborate_statements.py), [branches](../../tools/toolchain/elaborate_branches.py), [loops](../../tools/toolchain/elaborate_loops.py), [error propagation](../../tools/toolchain/elaborate_propagation.py) |
+| Which state can the next operand observe? | [Indexed reads and loans](../../tools/toolchain/elaborate_indexing.py), [writes](../../tools/toolchain/elaborate_writes.py), [scopes and cleanup](../../tools/toolchain/elaborate_scopes.py) |
+| What must the kernel check? | [Word proofs](../../tools/toolchain/elaborate_word_proofs.py), [Gallina terms and obligations](../../tools/toolchain/elaborate_emission.py) |
+
+Each checking method belongs to one component. Specializations inherit the
+operation they extend, as [graded patterns](../../tools/toolchain/elaborate_graded.py)
+extend [ordinary pattern checking](../../tools/toolchain/elaborate_patterns.py).
+The [composition tests](../../tools/tests/test_holdfast_elaboration_boundaries.py)
+reject accidental shadowing and check that every component contributes to the
+[compiler fingerprint](../../tools/toolchain/elaborate.py#FRONTEND_SOURCES).
+They compare a fixed loop with its unrolled form, including emitted Gallina,
+runtime signatures and the location of a failing division in each source.
+
 ## Default grade checking
 
 Ordinary `holdfast-parser elaborate` and locked builds replay explicit

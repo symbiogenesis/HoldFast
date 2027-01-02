@@ -4,7 +4,7 @@
 [[guard]]
 id = "elaborate_prior_operand_writes"
 suite = "python"
-file = "tools/toolchain/elaborate_statements.py"
+file = "tools/toolchain/elaborate_writes.py"
 description = "The next operand observes every preceding write"
 anchor = '            self._apply_call_updates(current, site, earlier)'
 replacement = '            pass'
@@ -37,7 +37,7 @@ assert _can_defer_value({"kind": "name"}, before_call=True)
 [[guard]]
 id = "loan_projected_span_history"
 suite = "python"
-file = "tools/toolchain/elaborate_intrinsics.py"
+file = "tools/toolchain/elaborate_indexing.py"
 description = "Check writes against a sealed producer's shared field"
 anchor = '            self._check_slice_use(inputs[index], offset, width, changed, environment, site, use=use)'
 replacement = '            pass'
