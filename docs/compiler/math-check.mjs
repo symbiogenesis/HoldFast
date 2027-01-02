@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { MAX_BLOCK_DEPTH, MAX_EXPRESSION_DEPTH, label_error, scalarOperator } from "./scalar.mjs";
-import { HoldFastError, utf8Bytes } from "./source.mjs";
+import { HoldFastError } from "./source.mjs";
 
 export function writableLoan({ mode }) {
   return mode === "ref" || mode === "out";
@@ -298,7 +298,7 @@ export class MathChecker {
       case "nat": return MATH_NAT;
       case "bool": return MATH_BOOL;
       case "unit": return MATH_UNIT;
-      case "string": return mathType("Vec", MATH_NAT, mathIndex(BigInt(utf8Bytes(expr.value).length)));
+      case "bytes": return mathType("Vec", MATH_NAT, mathIndex(BigInt(expr.items.length)));
       case "name": {
         if (env.has(expr.name)) return env.get(expr.name).type;
         if (this.constantTypes.has(expr.name)) return this.constantTypes.get(expr.name);
