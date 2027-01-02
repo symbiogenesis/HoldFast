@@ -69,6 +69,22 @@ await check("module Checks; public definition T Identity<T>(T value) => value; "
 await check("module Checks; public definition bool Use(Fn(Nat) -> bool f) => f(1); " +
             "public bool F(Nat n) => true || Use(x => x);", "type", "x);");
 
+// An expression index is not a different type from its reduced numeral.
+const vectors = `module Indices;
+public definition Vec<Nat, Succ(0)> One() => VCons(7, VNil<Nat>());
+public definition Vec<Nat, (Succ(n))> Push(Nat n, Vec<Nat, n> xs) => VCons(1, xs);`;
+for (const [expression, expected] of [
+  ["At(One(), FZero<0>())", "7"], ["One().ByteLength", "1"],
+  ["Push(1, One()).Count", "2"], ["VCons(true, VNil<bool>()).Count", "1"],
+]) {
+  const reply = await mod.browserApi("/api/evaluate", {source: vectors, expression, valueType: "Nat"});
+  if (!reply.ok || reply.value !== expected) throw new Error(`Invalid vector result: ${JSON.stringify(reply)}`);
+  parity.push(reply);
+}
+await check(vectors.replace("Succ(0)", "Succ(1)"), "type", "One()");
+await check("module V; public definition Nat Len(Vec<Nat, 1> v) => v.Length;", "name", "Length");
+await check("module V; public definition Nat Len(Vec<bool, 1> v) => v.ByteLength;", "name", "ByteLength");
+
 // Large symbolic inputs, callbacks and proof obligations require no fake runtime values.
 const source = `module Checks;
 public definition Nat Large(Vec<Nat, 1000000000000> v) => 1;

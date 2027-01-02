@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { MAX_BLOCK_DEPTH, MAX_EXPRESSION_DEPTH, scalarOperator } from "./scalar.mjs";
+import { MAX_BLOCK_DEPTH, MAX_EXPRESSION_DEPTH, label_error, scalarOperator } from "./scalar.mjs";
 import { HoldFastError, utf8Bytes } from "./source.mjs";
 
 export function writableLoan({ mode }) {
@@ -19,6 +19,10 @@ const MATH_CASES = new Map([
   ["Option", ["Some", "None"]], ["Result", ["Ok", "Err"]],
 ]);
 export const INTEGER_FORMATS = new Set(["", "d", "x", "X", "x2", "X2", "x4", "X4", "x8", "X8", "b"]);
+
+export function vectorLengthMember(name, element = null) {
+  return name === "Count" || (name === "ByteLength" && (!element || element === "Nat"));
+}
 
 function mathIndex(value) {
   return value == null ? null : { kind: "nat_index", value };
@@ -55,6 +59,8 @@ export class MathChecker {
   }
 
   shape(type) {
+    // A computed index has no literal shape. Check its value on closed reduction.
+    if (type?.kind === "expr_index") return null;
     if (type?.kind !== "named_type") return type?.kind;
     const name = type.name;
     return MATH_SHAPES.has(name) || this.records.has(name) || this.unions.has(name) ? name : null;
@@ -373,7 +379,7 @@ export class MathChecker {
         }
         if (receiver.name === "TextBuilder" && expr.member === "Fits") return MATH_BOOL;
         if (receiver.name === "TextBuilder" && expr.member === "Written") return MATH_NAT;
-        if (receiver.name === "Vec" && ["ByteLength", "Length"].includes(expr.member)) return MATH_NAT;
+        if (receiver.name === "Vec" && vectorLengthMember(expr.member, this.shape(receiver.args[0]))) return MATH_NAT;
         mathFailure(expr, `unknown member '${expr.member}'`, "name");
         break;
       }
@@ -497,13 +503,12 @@ export class MathChecker {
     let named = false;
     args.forEach((arg, i) => {
       const param = params?.[i];
-      if (arg.label !== null) {
-        named = true;
-        if (param && arg.label !== param.name) {
-          mathFailure(arg, param.name ? `named argument '${arg.label}:' must match '${param.name}' in parameter order` :
-            "an unnamed parameter cannot accept an argument label");
-        }
-      } else if (named) mathFailure(arg, "positional argument cannot follow a named argument");
+      if (arg.label !== null && param && !param.name) {
+        mathFailure(arg, "an unnamed parameter cannot accept an argument label");
+      }
+      const labelError = label_error(named, arg.label, param?.name ?? arg.label, i + 1, name ?? "function");
+      if (labelError) mathFailure(arg, labelError);
+      named ||= arg.label !== null;
       if (param && writableLoan(param)) {
         mathFailure(arg, "calls with ref or out arguments require the native compiler", "unsupported");
       }

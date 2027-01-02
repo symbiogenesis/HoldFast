@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import * as scalar from "./scalar.mjs";
 import { HoldFastError, MAX_NAT_VALUE, natArithmeticError, boundedNatural, isPascalCase, utf8Bytes } from "./source.mjs";
-import { INTEGER_FORMATS, MathChecker, writableLoan } from "./math-check.mjs";
+import { INTEGER_FORMATS, MathChecker, vectorLengthMember, writableLoan } from "./math-check.mjs";
 import { PURE_COMPARISON_OPERATORS } from "./pure-parser.mjs";
 import { tokenizeMathSource, MathParser, parseMathSyntax } from "./math-parser.mjs";
 
@@ -508,7 +508,7 @@ class MathElaborator {
     }
     if (expr.kind === "member") {
       const receiver = this.evalExpr(expr.object, env);
-      if (expr.member === "ByteLength" && (typeof receiver === "string" || receiver?.__kind === "vec")) {
+      if (vectorLengthMember(expr.member) && (typeof receiver === "string" || receiver?.__kind === "vec")) {
         return typeof receiver === "string" ? BigInt(utf8Bytes(receiver).length) : receiver.length;
       }
       if (receiver && receiver.__kind === "builder") {

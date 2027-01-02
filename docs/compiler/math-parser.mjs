@@ -5,7 +5,7 @@ import { PURE_KEYWORDS, PURE_COMPARISON_OPERATORS } from "./pure-parser.mjs";
 import { HOLDFAST_GRAMMAR, HOLDFAST_GRAMMAR_KEYWORD_SET } from "./grammar.mjs";
 
 const MATH_MULTI_SYMBOLS = [...HOLDFAST_GRAMMAR.multiOperators];
-// [Supported preview arguments](language/surface-grammar.md#bindings-match-arms-and-generic-calls)
+// [Supported preview arguments](../language/surface-grammar.md#bindings-match-arms-and-generic-calls)
 const MATH_GENERIC_FOLLOW_SYMBOLS = new Set([
   "(", ")", "]", "}", ":", ";", ",", ".", "?", "==", "!=", "|", "|>", "^", "&&", "||", "&", "[",
   "=>", "<", "<=", ">=",
@@ -504,8 +504,11 @@ export class MathParser {
             const natTok = this.advance();
             args.push({ kind: "nat_index", value: parseMathBigInt(natTok.text), site: natTok.site });
           } else if (
-            this.current.kind === "word" &&
-            this.peek().text === "("
+            (this.current.kind === "word" && this.peek().text === "(") ||
+            (this.current.text === "(" && (
+              (name === "Vec" && args.length === 1) ||
+              (["Fin", "TextBuilder"].includes(name) && args.length === 0)
+            ))
           ) {
             const expr = this.parsePostfix();
             args.push({ kind: "expr_index", expr, site: expr.site });
