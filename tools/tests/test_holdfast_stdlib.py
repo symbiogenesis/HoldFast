@@ -10,9 +10,8 @@ LIBRARY = ROOT / "stdlib"
 
 def _standalone() -> None:
     covered = set()
-    for manifest in LIBRARY.glob(f"*/*/{packages.MANIFEST}"):
-        revision = manifest.parent
-        closure = packages.resolve(LIBRARY, revision.parent.name, revision.name, {})
+    for name, revision in packages.package_selections(LIBRARY):
+        closure = packages.resolve(LIBRARY, name, revision, {})
         ensure(all(path.is_relative_to(LIBRARY) for path in closure.files), "library depends on outside sources")
         covered.update(closure.files)
     sources = set(LIBRARY.rglob("*.hf"))

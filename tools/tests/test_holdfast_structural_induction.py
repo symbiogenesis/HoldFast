@@ -61,7 +61,7 @@ def _digest() -> None:
         workspace = directory / "packages"
         for name in ("chunks", "digest"):
             shutil.copytree(WORKSPACE / name, workspace / name)
-        client = workspace / "digest/v1/Digest.hf"
+        client = workspace / "digest/Digest.hf"
         # The new digest still has a valid history law and a correct sample.
         # The comparison with the inventory's step must fail.
         client.write_bytes(client.read_bytes().replace(b"* 31", b"* 30").replace(b"== 128", b"== 187"))
@@ -138,7 +138,7 @@ def _demands() -> None:
         workspace = directory / "packages"
         for name in ("chunks", "demands", "contexts", "indices", "usage", "type-usage", "bindings"):
             shutil.copytree(WORKSPACE / name, workspace / name)
-        client = workspace / "type-usage/v1/Types.hf"
+        client = workspace / "type-usage/Types.hf"
         # Silently keeping the result of an arrow satisfies the omission
         # theorem and the parameter example but changes substitution.
         client.write_bytes(client.read_bytes().replace(b"Replace(k, value, output)),", b"output),"))
@@ -146,10 +146,10 @@ def _demands() -> None:
             _demand_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("demand_vectors.v" in message and "convertible" in message, message)
-        shutil.copyfile(WORKSPACE / "type-usage/v1/Types.hf", client)
+        shutil.copyfile(WORKSPACE / "type-usage/Types.hf", client)
         # The row law alone does not prove that an unrelated shape conversion
         # failed. Compare the complete decision with the original checker.
-        checker = workspace / "bindings/v1/Typing.hf"
+        checker = workspace / "bindings/Typing.hf"
         checker.write_bytes(checker.read_bytes().replace(b"&& compatible &&", b"&& true &&"))
         with raises(RuntimeError) as mismatch:
             _demand_claims(workspace).verify()
@@ -197,7 +197,7 @@ def _renaming() -> None:
         workspace = directory / "packages"
         for name in ("chunks", "demands", "contexts", "renaming", "substitution", "weakening", "evaluation"):
             shutil.copytree(WORKSPACE / name, workspace / name)
-        source = workspace / "substitution/v1/Substitution.hf"
+        source = workspace / "substitution/Substitution.hf"
         # Skipping the lift under one binder still cancels a fresh slot,
         # independently of the replacement, but would capture its variables.
         source.write_bytes(source.read_bytes().replace(b"Succ(k), Lift<T>(value),", b"Succ(k), value,"))
@@ -205,19 +205,19 @@ def _renaming() -> None:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(WORKSPACE / "substitution/v1/Substitution.hf", source)
+        shutil.copyfile(WORKSPACE / "substitution/Substitution.hf", source)
         # The drop theorem and both clients still pass when the guard ignores
         # positive grades. The comparison must reject that larger rewrite.
-        erasure = workspace / "weakening/v1/Erasure.hf"
+        erasure = workspace / "weakening/Erasure.hf"
         erasure.write_bytes(erasure.read_bytes().replace(b"q == 0 && Pure", b"true && Pure"))
         with raises(RuntimeError) as mismatch:
             _term_claims(workspace).verify()
         message = str(mismatch.exception)
         ensure("term_renaming.v" in message and "convertible" in message, message)
-        shutil.copyfile(WORKSPACE / "weakening/v1/Erasure.hf", erasure)
+        shutil.copyfile(WORKSPACE / "weakening/Erasure.hf", erasure)
         # The examples never open a box. Dropping the captured environment
         # there must still fail the comparison over arbitrary terms.
-        evaluator = workspace / "evaluation/v1/Evaluation.hf"
+        evaluator = workspace / "evaluation/Evaluation.hf"
         evaluator.write_bytes(evaluator.read_bytes().replace(
             b"Done(Packed(x)) => next(Push<T>(x, env)", b"Done(Packed(x)) => next(Push<T>(x, End<T>())",
         ))
@@ -248,7 +248,7 @@ def _edits() -> None:
             shutil.copytree(WORKSPACE / name, workspace / name)
         lock = directory / "edits.lock"
         _replay_edits(workspace, lock)
-        manifest = workspace / "edits/v1/holdfast-package.toml"
+        manifest = workspace / "edits/holdfast-package.toml"
         manifest.write_bytes(manifest.read_bytes().replace(b'finite-maps = "v1"', b'finite-maps = "v2"'))
         with raises(ValueError) as stale:
             packages.checked_modules(ROOT, workspace, lock)
@@ -257,32 +257,32 @@ def _edits() -> None:
 
 
 def _mutations() -> None:
-    chunks = (WORKSPACE / "chunks/v1/Chunks.hf").read_bytes()
-    edits = (WORKSPACE / "edits/v1/Edits.hf").read_bytes()
-    maps = (WORKSPACE / "finite-maps/v1/Maps.hf").read_bytes()
-    indices = (WORKSPACE / "indices/v1/Indices.hf").read_bytes()
-    digest = (WORKSPACE / "digest/v1/Digest.hf").read_bytes()
-    conversion = (WORKSPACE / "conversion/v1/Conversion.hf").read_bytes()
-    demands = (WORKSPACE / "demands/v1/Demands.hf").read_bytes()
-    usage = (WORKSPACE / "usage/v1/Usage.hf").read_bytes()
-    types = (WORKSPACE / "type-usage/v1/Types.hf").read_bytes()
+    chunks = (WORKSPACE / "chunks/Chunks.hf").read_bytes()
+    edits = (WORKSPACE / "edits/Edits.hf").read_bytes()
+    maps = (WORKSPACE / "finite-maps/Maps.hf").read_bytes()
+    indices = (WORKSPACE / "indices/Indices.hf").read_bytes()
+    digest = (WORKSPACE / "digest/Digest.hf").read_bytes()
+    conversion = (WORKSPACE / "conversion/Conversion.hf").read_bytes()
+    demands = (WORKSPACE / "demands/Demands.hf").read_bytes()
+    usage = (WORKSPACE / "usage/Usage.hf").read_bytes()
+    types = (WORKSPACE / "type-usage/Types.hf").read_bytes()
     indexed = (chunks, demands, indices, usage)
-    equivalence = (WORKSPACE / "shape-conversion/v1/Conversion.hf").read_bytes()
-    rows = (WORKSPACE / "shape-conversion/v1/Rows.hf").read_bytes()
+    equivalence = (WORKSPACE / "shape-conversion/Conversion.hf").read_bytes()
+    rows = (WORKSPACE / "shape-conversion/Rows.hf").read_bytes()
     shapes = (*indexed, types, conversion, equivalence)
-    contexts = (WORKSPACE / "contexts/v1/Contexts.hf").read_bytes()
-    typing = (WORKSPACE / "bindings/v1/Typing.hf").read_bytes()
-    bindings = (WORKSPACE / "bindings/v1/Bindings.hf").read_bytes()
+    contexts = (WORKSPACE / "contexts/Contexts.hf").read_bytes()
+    typing = (WORKSPACE / "bindings/Typing.hf").read_bytes()
+    bindings = (WORKSPACE / "bindings/Bindings.hf").read_bytes()
     rules = (*indexed, contexts, types, typing)
     vectors = (chunks, demands, contexts)
-    renaming = (WORKSPACE / "renaming/v1/Renaming.hf").read_bytes()
-    substitution = (WORKSPACE / "substitution/v1/Substitution.hf").read_bytes()
+    renaming = (WORKSPACE / "renaming/Renaming.hf").read_bytes()
+    substitution = (WORKSPACE / "substitution/Substitution.hf").read_bytes()
     terms = (*vectors, renaming, substitution)
-    erasure = (WORKSPACE / "weakening/v1/Erasure.hf").read_bytes()
+    erasure = (WORKSPACE / "weakening/Erasure.hf").read_bytes()
     client = (*terms, erasure)
-    weakening = (WORKSPACE / "weakening/v1/Weakening.hf").read_bytes()
-    evaluation = (WORKSPACE / "evaluation/v1/Evaluation.hf").read_bytes()
-    observations = (WORKSPACE / "evaluation/v1/Observations.hf").read_bytes()
+    weakening = (WORKSPACE / "weakening/Weakening.hf").read_bytes()
+    evaluation = (WORKSPACE / "evaluation/Evaluation.hf").read_bytes()
+    observations = (WORKSPACE / "evaluation/Observations.hf").read_bytes()
     evaluator = (*client, evaluation)
     with parser.cached_build(ROOT) as compiled:
         def check(*sources: bytes) -> None:

@@ -72,24 +72,24 @@ def _workspace_packages(root: Path, paths: list[str], *, configured: bool = Fals
         raw = packages._read(manifest, packages.MAX_SOURCE_BYTES)
         roots = {path.relative_to(workspace) for path in packages.workspace_roots(workspace, raw)}
     owners: dict[str, Path] = {}
-    manifests = [(path, tomllib.loads((root / path).read_text(encoding="utf-8"))) for path in paths]
+    manifests = []
     revisions: set[tuple[Path, str, str]] = set()
-    for path, doc in manifests:
-        directory = Path(path).parent
-        if directory.name != doc["revision"] or directory.parent.name != doc["name"]:
-            raise ValueError(f"{path} must be under its declared package name and revision.")
-        folder = directory.parent.parent
-        if folder in roots and owners.setdefault(doc["name"], folder) != folder:
-            raise ValueError(f"Ambiguous workspace package: {doc['name']}")
-        revisions.add((folder, doc["name"], doc["revision"]))
+    for path in paths:
+        doc = tomllib.loads((root / path).read_text(encoding="utf-8"))
+        folder, name, revision = packages.manifest_location(Path(path), doc)
+        if folder in roots and owners.setdefault(name, folder) != folder:
+            raise ValueError(f"Ambiguous workspace package: {name}")
+        if (folder, name, revision) in revisions:
+            raise ValueError(f"Duplicate package revision: {name}@{revision}")
+        revisions.add((folder, name, revision))
+        manifests.append((path, folder, doc))
     findings = []
-    for path, doc in manifests:
+    for path, folder, doc in manifests:
         for name, pin in doc.get("dependencies", {}).items():
-            folder = Path(path).parents[2]
             provider = owners.get(name) if folder in roots else folder
             if provider is not None and (provider, name, pin) in revisions:
                 status, detail = "current", "Repository-local package revision."
-            elif (path, name, pin) == ("examples/interface-packages/review/v1/holdfast-package.toml", "freehold", "v1"):
+            elif (path, name, pin) == ("examples/interface-packages/review/holdfast-package.toml", "freehold", "v1"):
                 status, detail = "manual", "Supply the external FreeHold interface export before locking the review client."
             else:
                 status, detail = "error", "Local revision is missing from this workspace."

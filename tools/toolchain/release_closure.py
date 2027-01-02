@@ -443,11 +443,10 @@ def _negative_control_inventory() -> list[JsonObject]:
 
 
 def _package_selections(root: Path) -> list[tuple[str, str]]:
-    workspace = root / PACKAGE_WORKSPACE
-    manifests = sorted(workspace.glob(f"*/*/{packages.MANIFEST}"))
-    if not manifests:
+    selections = packages.package_selections(root / PACKAGE_WORKSPACE)
+    if not selections:
         raise ValueError("release package workspace has no manifests")
-    return [(manifest.parent.parent.name, manifest.parent.name) for manifest in manifests]
+    return selections
 
 
 def _package_lock_path(name: str, revision: str) -> str:

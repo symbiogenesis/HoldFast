@@ -14,10 +14,10 @@ on a miss. `LowerBound` always returns the insertion point.
 | 8 | 1 | 1 | Index 1 holds the first 8. |
 | 6 | 3 | 1 | Insert 6 between 3 and 8. |
 
-Open the [calling package](math-packages/settings/v1/Lookup.hf)
+Open the [calling package](math-packages/settings/Lookup.hf)
 and look at the last guarantee of `FirstMatch`. Every key before the
 result must be strictly smaller. The [workspace](../holdfast-workspace.toml)
-connects this example to the [standard library search operations](../stdlib/sequences/v1/Search.hf).
+connects this example to the [standard library search operations](../stdlib/sequences/Search.hf).
 
 ## Install the starter
 
@@ -74,7 +74,7 @@ input and output.
 python3 -I tools/starter.py lsp lesson lesson/examples/settings.lock.json
 ```
 
-In `lesson/examples/math-packages/settings/v1/Lookup.hf`, find `Locate` and remove
+In `lesson/examples/math-packages/settings/Lookup.hf`, find `Locate` and remove
 only this line from that function.
 
 ```hf
@@ -109,8 +109,8 @@ python -I tools/starter.py test-package lesson/lookup.cases.toml --case lookup-p
 
 ## Change a guarantee without changing the code
 
-In `lesson/stdlib/sequences/v1/Search.hf`, remove this guarantee
-from [`LowerBound`](../stdlib/sequences/v1/Search.hf).
+In `lesson/stdlib/sequences/Search.hf`, remove this guarantee
+from [`LowerBound`](../stdlib/sequences/Search.hf).
 
 ```hf
     ensures (forall (usize i) when 0usize <= i < result => keys[i] < key)

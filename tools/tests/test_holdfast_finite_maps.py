@@ -397,8 +397,8 @@ def _dual_replay() -> None:
 def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = shutil.copytree(WORKSPACE, directory / "packages")
-        provider = workspace / "finite-maps/v1/Maps.hf"
-        client = workspace / "roster/v1/Shifts.hf"
+        provider = workspace / "finite-maps/Maps.hf"
+        client = workspace / "roster/Shifts.hf"
         lock = directory / "roster.lock"
         packages.lock_package(ROOT, workspace, "roster", "v1", lock)
         original = provider.read_text(encoding="utf-8")

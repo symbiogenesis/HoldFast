@@ -15,8 +15,8 @@ def _install() -> None:
         files = {name: sha256_bytes(name.encode()) for name in (
             starter.LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock", "reference/index.html",
             *starter.LESSON_FILES, *(f"{path}/{packages.MANIFEST}" for path in starter.LESSON_PACKAGES),
-            "stdlib/common/v1/Common.hf", "stdlib/sequences/v1/Search.hf", "examples/math-packages/settings/v1/Lookup.hf",
-            "examples/math-packages/settings/v2/Lookup.hf", "stdlib/helpers/v1/Values.hf",
+            "stdlib/common/Common.hf", "stdlib/sequences/Search.hf", "examples/math-packages/settings/Lookup.hf",
+            "examples/math-packages/settings/v2/Lookup.hf", "stdlib/helpers/Values.hf",
         )}
         for name in files:
             path = source / name
@@ -49,8 +49,8 @@ def _install() -> None:
                  for path in (destination / "working").rglob("*") if path.is_file()}
         ensure(paths == {
             "holdfast-workspace.toml", "lookup.cases.toml", "examples/lookup.md", "examples/lookup.c",
-            "examples/settings.lock.json", "stdlib/common/v1/Common.hf", "stdlib/sequences/v1/Search.hf",
-            "examples/math-packages/settings/v1/Lookup.hf",
+            "examples/settings.lock.json", "stdlib/common/Common.hf", "stdlib/sequences/Search.hf",
+            "examples/math-packages/settings/Lookup.hf",
             *(f"{path}/{packages.MANIFEST}" for path in starter.LESSON_PACKAGES),
         }, f"lesson changed the locked source layout or included unrelated packages: {paths}")
         with raises(ValueError):

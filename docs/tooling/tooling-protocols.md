@@ -315,7 +315,7 @@ The [standalone example](../../examples/proof-suggestions/README.md) uses
 the public inspection schema and a [locked proof probe](agent-proof-playbook.md#trying-a-proof-expression).
 To repeat the [trial](../../tools/tests/test_holdfast_proof_suggestions.py)
 in WSL, run `python3 tools/run.py test --only holdfast_proof_suggestions --require-toolchain`.
-The host replaces the first justification in [`SliceIndex`](../../examples/math-packages/slices/v1/Slices.hf)
+The host replaces the first justification in [`SliceIndex`](../../examples/math-packages/slices/Slices.hf)
 with a named hole in memory. It projects the public theorem and lemma
 headers of direct module imports from the checked parse. The tool receives
 the goal, context and these laws. It proposes `Common.OffsetBound` without
@@ -373,7 +373,7 @@ Run the command with `--against WORKSPACE LOCK` to compare two locked revisions
 of the same entry.
 
 Add `--human` to see how each import is reached. For example, lock the
-[booking client](../../examples/math-packages/bookings/v1/Slots.hf)
+[booking client](../../examples/math-packages/bookings/Slots.hf)
 and inspect its `Fits` definition.
 
 ```console
@@ -381,7 +381,7 @@ python tools/run.py holdfast-parser lock-package . bookings v1 --output bookings
 python tools/run.py holdfast-parser analyze-package-facts . bookings.lock Booking.Slots Fits --human
 ```
 
-`Fits` calls [`Math.Common.Length`](../../stdlib/common/v1/Common.hf)
+`Fits` calls [`Math.Common.Length`](../../stdlib/common/Common.hf)
 directly and reaches `Math.Common.Contains` through the private helper
 `OpenAt`. Each arrow shows the half-open UTF-8 byte span of the reference
 in the selected module. The tree shares common prefixes and gives one
@@ -1563,8 +1563,8 @@ to certify equivalence.
 #### Replaying the dispatch trial
 
 The [trial](../../tools/toolchain/package_mutation.py) checks one
-[dispatch policy](../../examples/mutation/dispatch/v1/Policy.hf) against
-[an importing client](../../examples/mutation/dispatch/v1/Checks.hf).
+[dispatch policy](../../examples/mutation/dispatch/Policy.hf) against
+[an importing client](../../examples/mutation/dispatch/Checks.hf).
 Run it from the repository root with the [native tools](../../tools/README.md#native-tooling).
 The second command rechecks a retained equivalence claim.
 

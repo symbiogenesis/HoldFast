@@ -4,7 +4,7 @@ From Stdlib Require Import ZArith Lia Lists.List Bool.Bool.
 Require Import bounded_bytes bounded_words owned_fifo.
 Import HoldFast_Collections_Bytes.
 
-(* Interpret the [byte ring](../../stdlib/collections/v1/Bytes.hf)
+(* Interpret the [byte ring](../../stdlib/collections/Bytes.hf)
    directly over its generated words and byte store. A logical traversal
    takes one step per element, independently of the tail calculation. *)
 Module BoundedFifo.

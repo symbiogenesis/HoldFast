@@ -360,7 +360,7 @@ def _release_package_effect_bounds() -> None:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, dest)
 
-        module = "examples/packages/scale/v1/Calibration.hf"
+        module = "examples/packages/scale/Calibration.hf"
         source = producer / module
         exported = b"\npublic u32 Sample(u32 value) ~> none => value;\n"
         source.write_bytes(source.read_bytes() + exported)

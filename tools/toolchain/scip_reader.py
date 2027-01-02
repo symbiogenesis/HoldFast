@@ -13,8 +13,8 @@ from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
 
 READER_SHA256 = "2e808bcfc73711f1ab598412ac6ec6f7c68c2c3c07e02f63b05221a2250a357e"
 READER_SIZE = 25_384_521
-WEIGHTS = "weights/v1/Measure.hf"
-SCALE = "scale/v1/Calibration.hf"
+WEIGHTS = "weights/Measure.hf"
+SCALE = "scale/Calibration.hf"
 GENERATED = "__generated__/Weights.Measure.v"
 DEFINITION = 1
 GENERATED_DEFINITION = 17

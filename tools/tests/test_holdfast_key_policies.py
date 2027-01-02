@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise explicit [key policies](../../stdlib/key-policies/v1/Keys.hf) across a package lock."""
+"""Exercise explicit [key policies](../../stdlib/key-policies/Keys.hf) across a package lock."""
 
 import shutil
 
@@ -23,8 +23,8 @@ def _policy_client() -> None:
                and not report.coverage["assumptions"], f"unproved key policy laws: {report.violations}")
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
         ensure({"SameBucket", "InBounds", "NoFalseMiss", "TagExamples"} <= proved, "missing policy proofs")
-        provider = workspace / "key-policies/v1/Keys.hf"
-        client = workspace / "key-client/v1/Tags.hf"
+        provider = workspace / "key-policies/Keys.hf"
+        client = workspace / "key-client/Tags.hf"
         for path, before, after in (
             (provider, b"key <= 90", b"key <= 91"),
             (provider, b"Code(policy, key) % capacity", b"0"),

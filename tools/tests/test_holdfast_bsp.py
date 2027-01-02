@@ -41,7 +41,7 @@ def _targets_and_changes() -> None:
                "dependencies or configuration identities crossed locks")
         ensure(not provider["capabilities"]["canCompile"] and standalone["capabilities"]["canCompile"],
                "advertised a build for a target with no batch entry point")
-        source = graph.workspace / "weights/v1/Measure.hf"
+        source = graph.workspace / "weights/Measure.hf"
         source.write_bytes(source.read_bytes() + b"\n")
         for query in (graph.targets, lambda: graph.sources({"targets": [root["id"]]})):
             with raises(ValueError, msg="stale package graph remained available") as raised:

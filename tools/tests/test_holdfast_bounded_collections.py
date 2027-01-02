@@ -22,8 +22,8 @@ from toolchain.ast import HoldFastError
 
 INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
-_PROVIDER = Path("collections/v1/Bytes.hf")
-_CLIENT = Path("containers/v1/Client.hf")
+_PROVIDER = Path("collections/Bytes.hf")
+_CLIENT = Path("containers/Client.hf")
 _SLOTS = _ROOT / "examples/collection_slots.hf"
 _OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
                "Lookup", "Put", "Remove", "Contains", "Insert", "Erase", "Increment"}

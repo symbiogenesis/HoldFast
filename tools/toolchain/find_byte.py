@@ -11,7 +11,7 @@ from toolchain import find_byte_image as machine
 from toolchain import handler_source, parser, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 
-SOURCE = "stdlib/sequences/v1/Search.hf"
+SOURCE = "stdlib/sequences/Search.hf"
 _SHAPE = b"""module Sequences.Search;
 public usize Find(in Span<byte> keys, byte key)
     ~> reads(keys)

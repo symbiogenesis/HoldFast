@@ -140,7 +140,7 @@ links a failed call to its provider. The exercise uses a separate
 [package cases](tooling-protocols.md#package-owned-acceptance-cases)
 run the native lookup and replay the importing proof independently.
 
-The [catalog](../../examples/math-packages/guide/v1/catalog.toml) belongs
+The [catalog](../../examples/math-packages/guide/catalog.toml) belongs
 to the same lock as its providers and importing examples. The
 [generator](../../tools/toolchain/offline_reference.py) takes names and
 spans from the checked public interface, displays the authored clauses
@@ -149,7 +149,7 @@ inventory in both directions. Law links must point to a public lemma or
 theorem. They express editorial relationships. Only the checked statements
 supply proof evidence. The refusal example removes sortedness from
 `Settings.Lookup.Locate`. The checker must identify the edited call and
-the exact [sortedness requirement](../../stdlib/sequences/v1/Search.hf)
+the exact [sortedness requirement](../../stdlib/sequences/Search.hf)
 of `Sequences.Search.LowerBound` in the locked provider.
 
 The bundle verifier regenerates the page from the locked sources and
@@ -175,7 +175,7 @@ node search.mjs --guide ownership
 ```
 
 Choose `ownership`, `contracts`, `proofs`, `errors` or `traps`. The generator
-reads the lesson from the locked [catalog](../../examples/math-packages/guide/v1/catalog.toml)
+reads the lesson from the locked [catalog](../../examples/math-packages/guide/catalog.toml)
 and takes the entire declaration from the checked source span. It rejects a
 missing topic, a stale example or a guide over 24 lines of 96 characters.
 The CLI verifies the same index and lock as search. The replay status refers
@@ -190,7 +190,7 @@ or paste the following query into **Search the library**.
 module:Sequences.Search sig:"(in Span<byte>, byte) -> usize" effect:reads requires:forall
 ```
 
-Compare the two results in the [search module](../../stdlib/sequences/v1/Search.hf).
+Compare the two results in the [search module](../../stdlib/sequences/Search.hf).
 Looking for 6 in the sorted bytes 3, 8, 8 gives an insertion point of 1 with
 `LowerBound`. The same lookup with `BinarySearch` returns the length, 3, to
 signal a miss. Append `ensures:"result <= keys.Length"` to find the explicit
@@ -205,7 +205,7 @@ Use double quotes around values with spaces.
 | --- | --- |
 | `module:Sequences.Search`, `package:sequences@v1`, `kind:lemma` | Exact module, package with optional revision, or declaration kind |
 | `mode:in`, `type:Span<byte>`, `returns:usize` | A parameter modifier, a parameter type without its modifiers or the result type, or just the result type |
-| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../stdlib/helpers/v1/Values.hf). |
+| `sig:"(Option<?x>, Fn(?x) -> ?y) -> Option<?y>"` | Ordered parameter types with modes and result. Each distinct placeholder names a different declared type parameter. This query finds [MapOption](../../stdlib/helpers/Values.hf). |
 | `effect:reads`, `effect:reads(keys)` | An individual declared effect by name or full spelling |
 | `requires:forall`, `ensures:"result <="`, `restores:owner` | Consecutive tokens in one clause of that kind |
 

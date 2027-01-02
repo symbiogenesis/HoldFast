@@ -115,7 +115,7 @@ def workspace_roots(workspace: Path, manifest: bytes) -> tuple[Path, ...]:
 def package_path(lock: Mapping[str, object], name: str) -> str:
     """Return a checked package's workspace-relative POSIX path for portable references."""
     row = _object(_object(lock["packages"], "packages")[name], "package")
-    suffix = f"{name}/{row['revision']}"
+    suffix = name if row.get("direct") else f"{name}/{row['revision']}"
     if "workspace" not in lock:
         return suffix
     workspace = _object(lock["workspace"], "workspace")
@@ -125,6 +125,46 @@ def package_path(lock: Mapping[str, object], name: str) -> str:
 
 def package_directory(workspace: Path, lock: Mapping[str, object], name: str) -> Path:
     return _path(workspace.resolve(strict=True), package_path(lock, name))
+
+
+def manifest_location(path: Path, manifest: Mapping[str, object]) -> tuple[Path, str, str]:
+    """Identify the root, name and revision of a direct or revision-specific manifest."""
+    name = _token(manifest.get("name"), NAME, "name")
+    revision = _token(manifest.get("revision"), REVISION, "revision")
+    directory = path.parent
+    if directory.name == name:
+        return directory.parent, name, revision
+    if directory.parent.name == name and directory.name == revision:
+        return directory.parent.parent, name, revision
+    raise ValueError(f"{path} must be under its declared package name and optional revision")
+
+
+def package_selections(workspace: Path) -> list[tuple[str, str]]:
+    """Enumerate the exact manifest selections in one package root."""
+    root = workspace.resolve(strict=True)
+    selections: set[tuple[str, str]] = set()
+    for pattern in (f"*/{MANIFEST}", f"*/*/{MANIFEST}"):
+        for path in root.glob(pattern):
+            raw = _read(_path(root, path.relative_to(root).as_posix()), MAX_SOURCE_BYTES)
+            folder, name, revision = manifest_location(path, tomllib.loads(raw.decode("utf-8")))
+            if folder != root or (name, revision) in selections:
+                raise ValueError(f"invalid or duplicate package location for {name}@{revision}: {path}")
+            selections.add((name, revision))
+    return sorted(selections)
+
+
+def _package_base(root: Path, name: str, revision: str, pinned: Object | None) -> Path:
+    """Bind the selected layout without reading other revisions during a locked build."""
+    directory = _path(root, name)
+    nested = _path(directory, revision)
+    use_direct = not _path(nested, MANIFEST).exists(follow_symlinks=False)
+    if pinned is not None and use_direct != pinned.get("direct", False):
+        raise ValueError(f"stale package lock: location for {name} changed")
+    if pinned is None and not use_direct:
+        direct = _path(directory, MANIFEST)
+        if direct.is_file() and tomllib.loads(_read(direct, MAX_SOURCE_BYTES).decode("utf-8")).get("revision") == revision:
+            raise ValueError(f"ambiguous package {name}@{revision} in two directories")
+    return directory if use_direct else nested
 
 
 def _package_root(roots: tuple[Path, ...], name: str) -> Path:
@@ -278,9 +318,9 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
             locations[name] = directory.relative_to(workspace).as_posix()
             if pinned_locations is not None and pinned_locations.get(name) != locations[name]:
                 raise ValueError(f"stale package lock: location for {name} changed")
-        base = _path(directory, f"{name}/{revision}")
-        path = _path(base, MANIFEST)
         row = _object(pinned.get(name), f"locked package {name}") if locked is not None else {}
+        base = _package_base(directory, name, revision, row if locked is not None else None)
+        path = _path(base, MANIFEST)
         raw = _read(path, MAX_SOURCE_BYTES)
         manifest_digest = _sha(raw)
         if locked is not None and row.get("manifest_sha256") != manifest_digest:
@@ -361,6 +401,9 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
             entry["mappings"] = receipts
         instance = _sha(_encode([name, entry, {dep: packages[dep]["instance"] for dep in dependencies}]))
         entry["instance"] = instance
+        # Moving identical inputs changes the lock but preserves nominal type identity.
+        if base.parent == directory:
+            entry["direct"] = True
         if locked is not None and _encode(row) != _encode(entry):
             raise ValueError(f"stale package lock: inputs for {name}@{revision} changed")
         packages[name] = entry

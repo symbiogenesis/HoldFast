@@ -642,7 +642,7 @@ proof
 
 The first step proves `index < length`. The second proves
 `length <= capacity`. Only the conclusion `index < capacity` enters
-the surrounding proof. The [slice example](../../examples/math-packages/slices/v1/Slices.hf)
+the surrounding proof. The [slice example](../../examples/math-packages/slices/Slices.hf)
 uses this pattern with an imported lemma. To test both bounds as a
 [Boolean expression](#expressions-and-operators), write `index < length <= capacity`.
 
@@ -686,10 +686,10 @@ locked imports, including opaque executable bodies. An arbitrary generic
 consumer cannot accept a pending verdict hidden in its type argument.
 Moving a value alone does not examine its verdict.
 
-Use [`MapError`](../../stdlib/helpers/v1/Values.hf) to
+Use [`MapError`](../../stdlib/helpers/Values.hf) to
 change the error type before propagation. The success branch preserves
 the value and skips the conversion. The failure branch applies the
-specified conversion once. The [frame-size client](../../examples/math-packages/encoding/v1/Frames.hf)
+specified conversion once. The [frame-size client](../../examples/math-packages/encoding/Frames.hf)
 maps a length conversion and a size overflow to separate cases. Its
 mathematical and executable functions both use `MapError`. The
 [executable fragment](../tooling/elaboration-prototype.md#encoding-a-field)

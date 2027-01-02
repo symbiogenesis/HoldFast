@@ -199,7 +199,7 @@ def _run(
     mutation: Mutation, manifest: bytes,
 ) -> Report:
     changed, row = mutation.edit(baseline.sources[POLICY], original)
-    project = directory / "dispatch/v1"
+    project = directory / "dispatch"
     project.mkdir(parents=True)
     (project / packages.MANIFEST).write_bytes(manifest)
     (project / "Policy.hf").write_bytes(changed)
@@ -238,7 +238,7 @@ def require_equivalence(path: Path, baseline: Report, equivalent: Report) -> Non
 
 def qualify(root: Path, *, replay: Path | None = None) -> Report:
     workspace = root / "examples/mutation"
-    frozen = {name: read_source(workspace / "dispatch/v1" / name) for name in FROZEN}
+    frozen = {name: read_source(workspace / "dispatch" / name) for name in FROZEN}
     if {name: sha256_bytes(item.data) for name, item in frozen.items()} != FROZEN:
         raise ValueError("changed frozen dispatch package inputs")
     with tempfile.TemporaryDirectory(prefix="holdfast-mutation-") as tmp, parser.cached_build(root) as compiled:

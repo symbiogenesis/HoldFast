@@ -17,7 +17,7 @@ from toolchain.package_navigation import Navigation
 
 _SORT = Path("settings/v2/PairedSort.hf")
 _LOOKUP = Path("settings/v2/Lookup.hf")
-_CLIENT = Path("settings-caller/v1/Resolve.hf")
+_CLIENT = Path("settings-caller/Resolve.hf")
 
 
 def _client(directory: str) -> Path:
@@ -208,7 +208,7 @@ def _controls() -> None:
 
         for path, clause, target in (
             (_SORT, b"Span.StablePairs", b"Span.StablePairs"),
-            (Path("sequences/v1/Search.hf"), b"i < result => keys[i] < key", b"i < result => keys[i] < query"),
+            (Path("sequences/Search.hf"), b"i < result => keys[i] < key", b"i < result => keys[i] < query"),
         ):
             provider = workspace / path
             content = provider.read_bytes()

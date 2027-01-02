@@ -269,7 +269,7 @@ Print Assumptions consume.
 
 def _slice_calculation() -> None:
     workspace = TOOLS.parent
-    client = workspace / "examples/math-packages/slices/v1/Slices.hf"
+    client = workspace / "examples/math-packages/slices/Slices.hf"
     original = client.read_bytes()
     lemma = "Common.OffsetBound(start, limit, offset)"
     proposed = original.decode().replace(lemma, "?bound", 1)

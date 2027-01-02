@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check [positions and divisors](../../stdlib/helpers/v1/Bounds.hf) for all natural inputs."""
+"""Check [positions and divisors](../../stdlib/helpers/Bounds.hf) for all natural inputs."""
 
 import re
 import shutil
@@ -127,7 +127,7 @@ def _refusals() -> None:
     with temporary_directory() as workspace:
         shutil.copytree(WORKSPACE / "helpers", workspace / "helpers")
         lock = workspace / "helpers.lock"
-        path = workspace / "helpers/v1/Bounds.hf"
+        path = workspace / "helpers/Bounds.hf"
         source = path.read_bytes()
         for old, new, site in (
             (b"Vec<B, n> right", b"Vec<B, 1> right", b"At(right, index)"),

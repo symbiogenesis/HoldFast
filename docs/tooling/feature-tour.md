@@ -147,9 +147,9 @@ in `decreases` and the proof fails at the reset.
 
 ## Reuse a proof across packages
 
-[Math.Walk](../../examples/math-packages/walk/v1/Walk.hf) proves the count
+[Math.Walk](../../examples/math-packages/walk/Walk.hf) proves the count
 for any function with the same starting value, reset and single-cell steps.
-[Raster.Scan](../../examples/math-packages/raster/v1/Scan.hf) imports that
+[Raster.Scan](../../examples/math-packages/raster/Scan.hf) imports that
 theorem to bound a scan whose first row may be shorter than the rest.
 
 ```hf

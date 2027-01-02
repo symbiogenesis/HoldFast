@@ -2,10 +2,10 @@
 
 # Bounded byte collections
 
-Use [Collections.Bytes](../../stdlib/collections/v1/Bytes.hf)
+Use [Collections.Bytes](../../stdlib/collections/Bytes.hf)
 to keep a vector, ring FIFO, map or set in caller-supplied storage.
 For 32-bit keys and values, use the [hash map](#hash-map-for-32-bit-keys).
-The [importing client](../../examples/math-packages/containers/v1/Client.hf)
+The [importing client](../../examples/math-packages/containers/Client.hf)
 logs a byte, schedules and dispatches bytes, and reads and saves settings.
 To check its contracts against the locked provider, run these commands from
 the repository root. Use `python3` on Linux or in WSL.
@@ -43,7 +43,7 @@ Copy the value first if you need to use it after removal.
 
 ## Hash map for 32-bit keys
 
-Import [`Collections.HashMap`](../../stdlib/collections/v1/HashMap.hf)
+Import [`Collections.HashMap`](../../stdlib/collections/HashMap.hf)
 from `collections` revision `v1`. Give it two disjoint, initialized
 `Span<byte>` buffers. For capacity `c`, supply `c` bytes of `tags`, at least
 `8c` bytes of `entries` and a `usize` count. For example, 256 slots take
@@ -59,7 +59,7 @@ insertion. It zeroes the tags and count, leaving the entry bytes alone.
 | `HashMap.Remove(ref tags, ref entries, ref count, key, ref prior)` | Copies the removed value to `prior`, decreases the count and repairs the probe sequence. | A miss returns `false` without changing anything. |
 
 All `u32` keys and values work, including zero. The
-[route lookup](../../examples/math-packages/containers/v1/Client.hf#ReadRoute)
+[route lookup](../../examples/math-packages/containers/Client.hf#ReadRoute)
 passes the default gateway as the output so that a miss keeps the default.
 With zero slots, all three calls return `false`. Only the map operations
 should change the buffers and count. Removed and cleared entries can
@@ -95,7 +95,7 @@ The tests check results and access bounds independently of elapsed time.
 ## Counting by key
 
 Use `Increment(ref keys, ref values, ref count, key)` for a byte histogram.
-The [client's `CountRead`](../../examples/math-packages/containers/v1/Client.hf)
+The [client's `CountRead`](../../examples/math-packages/containers/Client.hf)
 uses it to count setting reads. The live count tracks distinct settings.
 The associated bytes track their frequencies. The return type is `CountUpdate`.
 

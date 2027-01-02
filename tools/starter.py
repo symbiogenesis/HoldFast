@@ -18,7 +18,7 @@ RECEIPT = "manifest.json"
 COMMANDS = ("build-package", "test-package", "lock-package", "packet-example", "lsp")
 LESSON_FILES = ("holdfast-workspace.toml", "lookup.cases.toml", "examples/lookup.md", "examples/lookup.c",
                 "examples/settings.lock.json")
-LESSON_PACKAGES = ("stdlib/common/v1", "stdlib/sequences/v1", "examples/math-packages/settings/v1")
+LESSON_PACKAGES = ("stdlib/common", "stdlib/sequences", "examples/math-packages/settings")
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -82,11 +82,11 @@ def _publish(source: Path, destination: Path, files: dict[str, str], *, receipt:
 
 
 def _lesson(files: dict[str, str]) -> dict[str, str]:
-    names = tuple(f"{package}/" for package in LESSON_PACKAGES)
-    lesson = {name: digest for name, digest in files.items() if name in LESSON_FILES or name.startswith(names)}
-    for prefix in names:
-        if f"{prefix}holdfast-package.toml" not in lesson:
-            raise ValueError(f"missing lesson package: {prefix}")
+    lesson = {name: digest for name, digest in files.items()
+              if name in LESSON_FILES or name.rpartition("/")[0] in LESSON_PACKAGES}
+    for package in LESSON_PACKAGES:
+        if f"{package}/holdfast-package.toml" not in lesson:
+            raise ValueError(f"missing lesson package: {package}")
     return lesson
 
 

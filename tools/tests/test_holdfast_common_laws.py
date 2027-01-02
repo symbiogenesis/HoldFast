@@ -39,8 +39,8 @@ def _refusals() -> None:
         shutil.copytree(ROOT / "stdlib/common", workspace / "common")
         shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
         lock = directory / "slices.lock"
-        provider = workspace / "common/v1/Common.hf"
-        client = workspace / "slices/v1/Slices.hf"
+        provider = workspace / "common/Common.hf"
+        client = workspace / "slices/Slices.hf"
         laws = provider.read_bytes()
         caller = client.read_bytes()
         packages.lock_package(ROOT, workspace, "slices", "v1", lock)

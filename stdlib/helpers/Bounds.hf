@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// [Checked positions and divisors](../../../docs/tooling/elaboration-prototype.md#gathering-vector-elements)
+// [Checked positions and divisors](../../docs/tooling/elaboration-prototype.md#gathering-vector-elements)
 module Math.Bounds;
 
 import Math.Values

@@ -46,7 +46,7 @@ EXAMPLES = {
     "quantified-prices": "examples/quantifiers.hf",
     "measured-induction": "examples/induction.hf",
     "lexicographic-induction": "examples/row_walk.hf",
-    "divisibility": "examples/math-packages/divisibility/v1/Divisibility.hf",
+    "divisibility": "examples/math-packages/divisibility/Divisibility.hf",
 }
 
 

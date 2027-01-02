@@ -17,7 +17,7 @@ from toolchain.parser import Json
 from toolchain.source import SourceIndex
 from toolchain.surface_syntax import nodes, scoped_using_projection
 
-FROZEN = "examples/math-packages/settings/v1/lookup.toml"
+FROZEN = "examples/math-packages/settings/lookup.toml"
 EXPECTED = "17 frozen, 87040 accepted, 32768 refused\n"
 _ORDER = ("Sequences.Search", "Settings.PairedSort", "Settings.Lookup", "Client.Resolve")
 _EDGES = {
@@ -173,7 +173,7 @@ def _instrument(code: str, observer: str) -> str:
 
 
 def driver(fixtures: Path, frozen: bytes) -> str:
-    """Replay the [frozen lookup exercise](../../examples/math-packages/settings/v1/lookup.toml) with the same oracle."""
+    """Replay the [frozen lookup exercise](../../examples/math-packages/settings/lookup.toml) with the same oracle."""
     def column(rows: list[list[int]], index: int) -> str:
         return "{" + (", ".join(str(row[index]) for row in rows) or "0") + "}"
 
