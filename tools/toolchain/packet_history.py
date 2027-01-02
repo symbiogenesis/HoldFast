@@ -284,9 +284,10 @@ def replay(
         units, audit_imports=imports,
         theorem_refs=refs,
         module_name="ObservedPacket", prefix="holdfast-packet-history-",
-        # The linked caller adds ten executions and a cross-call replay to one
-        # [kernel check](rocq_cache.py#check_kernel). Allow its full budget.
+        # Overlap the linked caller's full assumption audit and [kernel check](rocq_cache.py#check_kernel).
+        # Bound cold builds alongside the two [Clight replays](freehold_pilot.py#prepare).
         timeout=600 if caller is not None else 180,
+        replay_workers=4 if caller is not None else None,
     )
     if axioms:
         raise ValueError(f"unexpected packet history axioms: {axioms}")
