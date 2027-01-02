@@ -9,26 +9,27 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure, raises, temporary_directory
 from tests.test_holdfast_graded_client import _parser_command
 from toolchain import lookup_feedback as trial
+from toolchain import lookup_lesson as lesson
 from toolchain import packages
 from toolchain.hashing import sha256_bytes
 
 
 def _edits() -> None:
     workspace = TOOLS.parent
-    edits = trial._edits(workspace)
-    ensure(set(edits) == {trial.CALLER, trial.SEARCH, trial.SORT}, "incorrect lookup mutation inventory")
-    before = (workspace / trial.CALLER).read_bytes()
-    after = edits[trial.CALLER]
+    edits = lesson.edits(workspace)
+    ensure(set(edits) == {lesson.CALLER, lesson.SEARCH, lesson.SORT}, "incorrect lookup mutation inventory")
+    before = (workspace / lesson.CALLER).read_bytes()
+    after = edits[lesson.CALLER]
     ensure(before.split(b"public usize Locate")[0] == after.split(b"public usize Locate")[0]
            and after.count(b"when i <= j < keys.Length") == 3, "caller edit removed unrelated requirements")
-    before = (workspace / trial.SEARCH).read_bytes()
-    ensure(before.count(b"keys[i] < key") == edits[trial.SEARCH].count(b"keys[i] < key") + 1,
+    before = (workspace / lesson.SEARCH).read_bytes()
+    ensure(before.count(b"keys[i] < key") == edits[lesson.SEARCH].count(b"keys[i] < key") + 1,
            "provider edit missed its strict prefix")
-    changed = edits[trial.SORT]
+    changed = edits[lesson.SORT]
     ensure(changed.count(b"CompareAdjacent(ref keys, ref payloads, 1usize);") == 2, "sort order unchanged")
-    baseline: trial.Object = {"caller_sha256": sha256_bytes((workspace / trial.CALLER).read_bytes()),
-                              "outcomes": {trial.PROOF: {"lock_sha256": sha256_bytes(b"baseline"),
-                                                        "endpoint": "source-verified"}}}
+    baseline: trial.Object = {"caller_sha256": sha256_bytes((workspace / lesson.CALLER).read_bytes()),
+                              "outcomes": {lesson.PROOF: {"lock_sha256": sha256_bytes(b"baseline"),
+                                                         "endpoint": "source-verified"}}}
     for path, change in edits.items():
         result = trial._late(workspace, b"baseline", baseline, path, change)
         ensure(result["dropped"] == 1 and result["status"] == "stale-withdrawn"
@@ -51,8 +52,6 @@ def _statistics() -> None:
         trial._statistics(rows[:-1], "selected", proof=False)
     with raises(ValueError):
         trial._statistics(rows, "fresh", proof=False)
-    with raises(ValueError):
-        trial._outcomes(trial._Trace(phases=[trial.PROOF]), b"baseline", True)
     proof_runs: list[trial.Object] = [
         {"mode": "fresh", "elapsed_ns": elapsed + 17, "phase_ns": {"kernel": elapsed},
          "kernel_compile_and_check_ns": (elapsed - 1, 1)}
@@ -63,24 +62,47 @@ def _statistics() -> None:
            "cold and warm timings mixed")
 
 
+def _reports() -> None:
+    native: trial.Object = {
+        "name": lesson.NATIVE, "kind": "integration", "status": "passed", "endpoint": "native-c11-observation",
+        "source_sha256": "source", "harness_sha256": "harness", "elapsed_ns": 30,
+        "observations": {"stdout": lesson.EXPECTED_STDOUT, "optimizations": {"-O0": {}, "-O2": {}}},
+    }
+    proof: trial.Object = {
+        "name": lesson.PROOF, "kind": "proof", "status": "passed", "endpoint": "source-verified", "elapsed_ns": 45,
+        "lock_sha256": sha256_bytes(b"lock"), "kernel_assumptions": [], "checked_claims": 118,
+    }
+    trace = trial._Trace(replay=(24, 12))
+    outcomes = trial._outcomes({"cases": [native, proof]}, trace, b"lock", True)
+    proof["elapsed_ns"] = 55
+    ensure(outcomes == trial._outcomes({"cases": [native, proof]}, trace, b"lock", True),
+           "run time changed proof evidence")
+    for rows in ([proof], [proof, native], [{**native, "status": "skipped"}, proof],
+                 [native, {**proof, "status": "skipped"}], [native, {**proof, "kernel_assumptions": ["axiom"]}]):
+        with raises(ValueError):
+            trial._outcomes({"cases": rows}, trace, b"lock", True)
+    with raises(ValueError):
+        trial._outcomes({"cases": [native, {**proof, "status": "failed"}]}, trial._Trace(), b"lock", False)
+
+
 def _comparison() -> None:
-    caller: trial.Object = {"lock_sha256": "after", "outcomes": {trial.PROOF: {"goal": "sorted", "line": 71}}}
+    caller: trial.Object = {"lock_sha256": "after", "outcomes": {lesson.PROOF: {"goal": "sorted", "line": 71}}}
     baseline: trial.Object = {"lock_sha256": "before", "outcomes": {
-        trial.PROOF: {"checked_claims": 118, "gallina_sha256": {"provider.v": "before"}},
+        lesson.PROOF: {"checked_claims": 118, "gallina_sha256": {"provider.v": "before"}},
     }}
-    trial._compare(trial.CALLER, baseline, caller, caller)
+    trial._compare(lesson.CALLER, baseline, caller, caller)
     for altered in ({"goal": "sorted", "line": 72}, {"goal": "different", "line": 71}, {"status": "verified"}):
         with raises(ValueError):
-            trial._compare(trial.CALLER, baseline, caller, {**caller, "outcomes": {trial.PROOF: altered}})
+            trial._compare(lesson.CALLER, baseline, caller, {**caller, "outcomes": {lesson.PROOF: altered}})
     unchanged: trial.Object = {**baseline, "lock_sha256": "after"}
     with raises(ValueError):
-        trial._compare(trial.SORT, baseline, unchanged, unchanged)
+        trial._compare(lesson.SORT, baseline, unchanged, unchanged)
 
 
 def _stable_loop_proofs() -> None:
     with temporary_directory() as workspace:
-        trial._stage(TOOLS.parent, workspace)
-        lock = workspace / trial.LOCK
+        lesson.stage(TOOLS.parent, workspace)
+        lock = workspace / lesson.LOCK
         packages.lock_package(TOOLS.parent, workspace, "settings", "v1", lock)
         # The two seeds reverse the iteration order of the local names lo and hi.
         program = (
@@ -98,9 +120,9 @@ def _stable_loop_proofs() -> None:
 
 def _explain() -> None:
     with temporary_directory() as workspace:
-        trial._stage(TOOLS.parent, workspace)
-        edits = trial._edits(workspace)
-        caller, provider = workspace / trial.CALLER, workspace / trial.SEARCH
+        lesson.stage(TOOLS.parent, workspace)
+        edits = lesson.edits(workspace)
+        caller, provider = workspace / lesson.CALLER, workspace / lesson.SEARCH
         client, search = caller.read_bytes(), provider.read_bytes()
         lock, output = workspace / "edited.lock.json", workspace / "bundle.json"
         output.write_bytes(b"previous build")
@@ -114,7 +136,7 @@ def _explain() -> None:
                    and lock.read_bytes() == frozen, f"explanation published an output or changed the lock: {error}")
             return error
 
-        caller.write_bytes(edits[trial.CALLER])
+        caller.write_bytes(edits[lesson.CALLER])
         error = refusal()
         order = "requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"
         ensure("Settings.Lookup:71:12  return Search.LowerBound(in keys, query);" in error
@@ -130,7 +152,7 @@ def _explain() -> None:
         ensure(f"Sequences.Search:10:5  {order}" in moved and "Sequences.Search:9:5" not in moved, moved)
 
         caller.write_bytes(client)
-        provider.write_bytes(edits[trial.SEARCH])
+        provider.write_bytes(edits[lesson.SEARCH])
         missing = refusal()
         ensure("Settings.Lookup:29:" in missing and "keys[i] < query" in missing
                and "Unproved postcondition" in missing and order not in missing, missing)
@@ -143,7 +165,8 @@ def _explain() -> None:
 def cases() -> list[Case]:
     return [
         Case("lookup feedback freezes edits and retires baseline successes", _edits),
-        Case("lookup feedback refuses missing samples and skipped cases", _statistics),
+        Case("lookup feedback separates cold and warm samples", _statistics),
+        Case("lookup feedback requires complete test and proof evidence", _reports),
         Case("lookup feedback rejects changed diagnostics and stale replays", _comparison),
         Case("lookup proof bytes survive a new hash seed", _stable_loop_proofs, lane="toolchain"),
         Case("explain the locked lookup call and its provider obligation", _explain, lane="toolchain"),
