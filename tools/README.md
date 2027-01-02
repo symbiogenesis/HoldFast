@@ -765,7 +765,9 @@ A linked worktree adds a subdirectory to the expected build path. Set
 `HOLDFAST_Q39_SWITCH` to the reviewed switch if it lives outside the lane's
 build root. For an offline clone set `CHERIASM_REPO` to the absolute guest
 path of the [assembler repository](#shared-cheri-assembler) and set
-`CHERIASM_OFFLINE=1`. `--with-replays` requires `--base`.
+`CHERIASM_OFFLINE=1`. `--with-replays` requires `--base`. To include Clight
+or native reports in the same run, use the [combined bundle procedure](#freehold-supplemental-reports)
+instead of the following command.
 
 ```sh
 export VOS_BUILD_ROOT="$lane/build"
@@ -786,10 +788,10 @@ digests and the pending deployment claims.
 | `packet-header.json` from [`check-packet-instance`](#packet-compiler-instance) | `prepared_header_sha256` |
 | `protected-history.json` from [`packet-protected-entry --all-exits`](#protected-packet-histories) | `prepared_history_sha256` |
 
-To include [supplemental reports](#freehold-supplemental-reports), select
-the groups when running the producer and set `output="$lane/evidence"`. After independent review, run the following from FreeHold's integration
-worktree. Use the same lane, the original HoldFast repository path and
-the full candidate commit ID. Leave both individual digest options unset.
+For the replay index alone, run the following from FreeHold's
+integration worktree after independent review. Use the same lane, the
+original HoldFast repository path and the full candidate commit ID.
+Leave both individual digest options unset.
 
 ```sh
 python3 tools/run.py holdfast-pin replay --holdfast "$holdfast" \
@@ -877,8 +879,23 @@ both copy-service locks and the [interface locks](../docs/tooling/elaboration-pr
 The [package builder](toolchain/packages.py#_producer) uses the same keys.
 Review each added or removed input before changing the consumer's list.
 
-Check the following fields against the files before using the digests.
-The two optional sections appear only when selected.
+**Replay the bundle in FreeHold.** After independent review, set `bundle_sha`
+to the SHA-256 of `$lane/evidence/bundle.json`. From FreeHold's integration
+worktree, use the combined digest as the only prepared option.
+
+```sh
+python3 tools/run.py holdfast-pin replay --holdfast "$holdfast" \
+    --revision "$revision" --lane "$lane" --prepared-bundle-sha256 "$bundle_sha"
+```
+
+FreeHold's [bundle reader](https://github.com/symbiogenesis/FreeHold/blob/4714dcaa137787d5a457d05fac6c497ea07da776/tools/vos/holdfast_pilot.py#L49)
+checks the package inputs and selected reports against the pilot. With
+native reports, save the returned `prepared_native_sha256` as `native_sha`.
+After publication, use the native command below with `evidence="$output"`
+and `review="$output/review"`.
+
+For separate replay, check the following fields against the files before
+using the individual options. The optional sections appear only when selected.
 
 | Index field | FreeHold option |
 | --- | --- |
