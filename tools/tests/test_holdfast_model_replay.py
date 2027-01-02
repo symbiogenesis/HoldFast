@@ -29,8 +29,12 @@ def _bounds() -> None:
         partial = model_check.check(source, tree, "Demo", progress=weak, max_states=2, replay_rocq=True)
         ensure(partial.get("reason") == "state-limit" and "rocq" not in partial and replay.call_count == 0,
                "a truncated graph went to the kernel")
-        with patch.object(model_check, "MAX_PROGRESS_REPLAY_WORK", 1):
-            limited = model_check.check(source, tree, "Demo", progress=weak, replay_rocq=True)
+        with patch.object(model_check, "MAX_PROGRESS_REPLAY_WORK", 1), patch.object(model_check, "time") as clock:
+            clock.perf_counter_ns.side_effect = (10, 20, 50, 1000)
+            limited = model_check.check(source, tree, "Demo", progress=weak, replay_rocq=True, profile_frontier=True)
+        frontier = cast("dict[str, Json]", limited["frontier"])
+        ensure(frontier["setup_ns"] == 10 and frontier["search_ns"] == 30,
+               f"replay limit charged progress analysis to reachability: {frontier}")
         ensure(limited.get("reason") == "progress-replay-limit" and "rocq" not in limited and replay.call_count == 0,
                "Rocq resource limit produced a verdict")
         first = model_check.check(source, tree, "Demo", progress=weak, replay_rocq=True)

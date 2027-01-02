@@ -739,12 +739,13 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             result["rocq"] = model_replay.observations(compiler, declaration, model, edges, samples)
         return result
     if progress is not None and predicates is not None:
-        result = _check_progress(source, tree, machine, model, edges, report("safe"), progress, *predicates)
+        search = report("safe")
+        result = _check_progress(source, tree, machine, model, edges, search, progress, *predicates)
         if replay_rocq and result["status"] in ("progress-checked", "counterexample"):
             from toolchain import model_replay
 
             if len(edges) * max(1, transitions) * (1 << len(progress.strong_fair)) > MAX_PROGRESS_REPLAY_WORK:
-                return report("incomplete", reason="progress-replay-limit")
+                return {**search, "status": "incomplete", "reason": "progress-replay-limit"}
             result["rocq"] = model_replay.audit(compiler, declaration, model, edges, progress, result)
         return result
     return report("safe")
