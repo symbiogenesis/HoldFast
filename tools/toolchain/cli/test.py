@@ -185,8 +185,8 @@ def _load_timing_hints(path: Path | None) -> dict[str, float]:
     if path is None or not path.is_file():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        raw = json.loads(path.read_text(encoding="utf-8"), parse_int=float)
+    except (OSError, ValueError, RecursionError):
         return {}
     if not isinstance(raw, dict) or raw.get("format") != _TIMINGS_FORMAT:
         return {}
@@ -195,9 +195,9 @@ def _load_timing_hints(path: Path | None) -> dict[str, float]:
         return {}
     hints: dict[str, float] = {}
     for name, seconds in modules.items():
-        if (isinstance(name, str) and isinstance(seconds, int | float)
-                and not isinstance(seconds, bool) and seconds >= 0.0 and math.isfinite(seconds)):
-            hints[name] = float(seconds)
+        # The scheduler rounds each weight to milliseconds. Ignore any hint that would overflow there.
+        if isinstance(name, str) and isinstance(seconds, float) and seconds >= 0 and math.isfinite(seconds * 1000):
+            hints[name] = seconds
     return hints
 
 
