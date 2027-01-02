@@ -49,7 +49,7 @@ def _decrease() -> None:
 
 
 def _replay() -> None:
-    source = (TOOLS.parent / "examples/induction.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/arithmetic/Induction.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         def check(program: bytes) -> str:
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
@@ -83,7 +83,7 @@ Print Assumptions split.
 
 
 def _client() -> None:
-    source = (TOOLS.parent / "examples/induction.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/arithmetic/Induction.hf").read_bytes()
     client = b"""module Triangles;
 import Induction;
 public lemma DoubleTriangle(Nat n)

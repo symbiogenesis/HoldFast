@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 module Induction;
 
-public definition Nat SumTo(Nat n) decreases n =>
-    match (n) {
-        0 => 0,
-        Succ(k) => SumTo(k) + Succ(k),
-    };
+/// Sum the natural numbers from one through n, returning zero for n equal to zero.
+public definition Nat SumTo(Nat n)
+    decreases n
+=> match (n)
+{
+    0 => 0, Succ(k) => SumTo(k) + Succ(k),
+};
 
+/// Twice the triangular sum equals the product of n and its successor.
 public theorem Triangle(Nat n)
     decreases n
     ensures 2 * SumTo(n) == n * (n + 1)
@@ -26,8 +29,7 @@ proof
     }
 }
 
-// The smaller triangle can have either side first. Neither argument
-// decreases on every call, but their sum drops by exactly one.
+/// Split a triangular sum into two smaller sums and the product of their sizes.
 public theorem SplitTriangle(Nat left, Nat right)
     decreases left + right
     ensures SumTo(left + right) == SumTo(left) + SumTo(right) + left * right
@@ -35,12 +37,14 @@ proof
 {
     match (left)
     {
-        0 => {
+        0 =>
+        {
             assert SumTo(0) == 0;
             assert SumTo(0 + right) == SumTo(right);
             assert SumTo(0 + right) == SumTo(0) + SumTo(right) + 0 * right;
         }
-        Succ(k) => {
+        Succ(k) =>
+        {
             assert SumTo(right + k) == SumTo(right) + SumTo(k) + right * k by SplitTriangle(right, k);
             assert k + right == right + k;
             assert SumTo(k + right) == SumTo(right + k);

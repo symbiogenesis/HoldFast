@@ -9,6 +9,7 @@ inputs = ["catalog.toml"]
 "Guide.Buffer" = "Buffer.hf"
 
 [dependencies]
+arithmetic = "v1"
 connections = "v1"
 containers = "v1"
 contexts = "v1"

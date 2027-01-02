@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Review changes against the compiler's public inventory, including the examples.
 [exports]
+"Arithmetic" = [
+    "AreaBound", "Offset", "EveryColumnFits", "RecoverOffset", "RecoverCoordinates", "RowFits", "FreeSpace", "SmallerHalf",
+]
+"Induction" = ["SumTo", "Triangle", "SplitTriangle"]
+"NumberTheory" = ["FullTurns", "ComposeMoves", "WrapGrid", "ChecksumStep", "SameChecksum", "OddSquare", "Squares"]
 "Math.Keys" = ["Policy", "Exact", "AsciiFold", "Code", "Equal", "Bucket", "SameBucket", "InBounds"]
 "Client.Tags" = ["Matches", "NoFalseMiss", "TagExamples"]
 "Math.Common" = [
@@ -99,6 +104,11 @@
 "Find a proof" = "Math.Common.OffsetBound"
 
 [laws]
+"Arithmetic.Offset" = [
+    "Arithmetic.AreaBound", "Arithmetic.EveryColumnFits", "Arithmetic.RecoverOffset", "Arithmetic.RecoverCoordinates",
+    "Arithmetic.RowFits", "NumberTheory.WrapGrid",
+]
+"Induction.SumTo" = ["Induction.Triangle", "Induction.SplitTriangle"]
 "Math.Queues.Enqueue" = ["Math.Queues.AppendEntry"]
 "Math.Queues.EnqueueAll" = ["Math.Queues.AppendBatch", "Tasks.Worklist.ClaimOrder"]
 "Math.Queues.Dequeue" = ["Math.Queues.RemoveFirst", "Tasks.Worklist.NoTasks", "Tasks.Worklist.RetryOrder"]
@@ -174,6 +184,10 @@
 "Math.Text.Append" = ["Client.Encoding.CapacityCases"]
 
 [related]
+"Arithmetic.RecoverOffset" = ["Math.Divisibility.Division", "Math.Bounds.DivRem"]
+"Arithmetic.FreeSpace" = ["Math.Common.LengthEnd"]
+"NumberTheory.FullTurns" = ["NumberTheory.ComposeMoves", "NumberTheory.WrapGrid"]
+"NumberTheory.ChecksumStep" = ["NumberTheory.SameChecksum", "Stream.Digest.Step"]
 "Sequences.Cuts.EqualRange" = ["Sequences.Search.LowerBound", "Sequences.Cuts.UpperBound", "Sequences.Cuts.Matches", "Sequences.Cuts.CountEqual"]
 "Collections.Rank.Build" = ["Collections.Rank.Clear", "Collections.Rank.Restore", "Collections.Rank.Prefix"]
 "Collections.Rank.Select" = ["Collections.Rank.Prefix", "Collections.Rank.Count", "Client.Quantiles.UpperMedian"]

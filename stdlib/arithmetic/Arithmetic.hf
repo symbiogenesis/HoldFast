@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bounds for row-major storage and the inverse calculation.
 module Arithmetic;
 
+/// Bounds on the two dimensions of a grid also bound its area.
 public lemma AreaBound(Nat rows, Nat columns, Nat maxRows, Nat maxColumns)
     requires rows <= maxRows
     requires columns <= maxColumns
@@ -11,12 +11,14 @@ proof
     assert rows * columns <= maxRows * maxColumns;
 }
 
+/// Compute the zero-based row-major offset of a cell in the grid.
 public definition Nat Offset(Nat row, Nat column, Nat rows, Nat width)
     requires row < rows
     requires column < width
     ensures result < rows * width
 => row * width + column;
 
+/// Every column in an in-bounds row has an offset below the grid size.
 public theorem EveryColumnFits(Nat row, Nat rows, Nat width)
     requires row < rows
     ensures forall (Nat column) when column < width => row * width + column < rows * width
@@ -25,6 +27,7 @@ proof
     assert forall (Nat column) when column < width => row * width + column < rows * width;
 }
 
+/// Splitting an offset into a row and column preserves it and bounds the column.
 public theorem RecoverOffset(Nat offset, Nat width)
     requires width != 0
     ensures (offset / width) * width + offset % width == offset
@@ -35,6 +38,7 @@ proof
     assert offset % width < width;
 }
 
+/// Division and remainder recover the original row and column from their offset.
 public theorem RecoverCoordinates(Nat row, Nat column, Nat width)
     requires width != 0
     requires column < width
@@ -46,6 +50,7 @@ proof
     assert (row * width + column) % width == column;
 }
 
+/// An offset within the grid gives a row below the row count.
 public lemma RowFits(Nat offset, Nat rows, Nat width)
     requires width != 0
     requires offset < rows * width
@@ -55,6 +60,7 @@ proof
     assert offset / width < rows;
 }
 
+/// Used and free space add up to the full capacity.
 public lemma FreeSpace(Nat used, Nat capacity)
     requires used <= capacity
     ensures used + (capacity - used) == capacity
@@ -63,6 +69,7 @@ proof
     assert used + (capacity - used) == capacity;
 }
 
+/// The smaller part of a split accounts for at most half the total.
 public lemma SmallerHalf(Nat left, Nat right, Nat total)
     requires left + right == total
     requires left <= right
@@ -70,13 +77,4 @@ public lemma SmallerHalf(Nat left, Nat right, Nat total)
 proof
 {
     assert 2 * left <= total;
-}
-
-public theorem UniqueSize(Nat items, Nat capacity)
-    requires items <= capacity
-    requires capacity <= items
-    ensures items == capacity
-proof
-{
-    assert items == capacity;
 }

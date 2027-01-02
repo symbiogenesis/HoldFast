@@ -168,6 +168,8 @@ def _reference() -> None:
                "missing or ambiguous offline entries")
         ensure("PairedSort.SwapPairs" not in ids and "Math.Common.Cancel" not in ids, "private declarations indexed")
         for operation, related in (
+            ("Arithmetic.Offset", ("Arithmetic.RecoverCoordinates", "NumberTheory.WrapGrid")),
+            ("Induction.SumTo", ("Induction.Triangle", "Induction.SplitTriangle")),
             ("Sequences.Cuts.EqualRange", ("Sequences.Search.LowerBound", "Sequences.Cuts.CountEqual")),
             ("Collections.Rank.Select", ("Collections.Rank.Prefix", "Client.Quantiles.UpperMedian")),
             ("Math.Queues.Work", ("Math.Queues.LinearWork", "Tasks.Worklist.ForkWork")),

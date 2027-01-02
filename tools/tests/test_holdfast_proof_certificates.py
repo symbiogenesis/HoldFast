@@ -313,7 +313,7 @@ public Nat TwoFills(Nat used, Nat count, Nat limit, Nat capacity) {
 
 
 def _natural_arithmetic(*, batch: rocq_cache.BatchChecker) -> None:
-    source = (TOOLS.parent / "examples/arithmetic.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/arithmetic/Arithmetic.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         def check(program: bytes) -> str:
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
@@ -327,7 +327,6 @@ def _natural_arithmetic(*, batch: rocq_cache.BatchChecker) -> None:
             (b"assert offset / width < rows;", b"assert offset / width + 1 < rows;"),
             (b"assert used + (capacity - used)", b"assert used + 1 + (capacity - used)"),
             (b"requires left + right == total", b"requires left + right >= total"),
-            (b"requires capacity <= items", b""),
         ):
             ensure(old in source, f"missing arithmetic mutation: {old!r}")
             with raises(HoldFastError) as failure:
@@ -340,7 +339,7 @@ def _natural_arithmetic(*, batch: rocq_cache.BatchChecker) -> None:
 
     module = elaborate.gallina_module_name("Arithmetic")
     exports = solver_ledger.math_exports(gallina)
-    ensure(len(exports) == 12, f"unexpected arithmetic exports: {exports}")
+    ensure(len(exports) == 11, f"unexpected arithmetic exports: {exports}")
     consumers = "".join(f"Print Assumptions {module}.{name}.\n" for name in exports)
     for suffix, statement in (
         ("Offset_ensures_0", "forall r c rows w, Nat.ltb r rows = true -> Nat.ltb c w = true -> "
@@ -450,7 +449,7 @@ def _modular_limits() -> None:
 
 
 def _modular_congruence(*, batch: rocq_cache.BatchChecker) -> None:
-    source = (TOOLS.parent / "examples/number_theory.hf").read_bytes()
+    source = (TOOLS.parent / "stdlib/arithmetic/NumberTheory.hf").read_bytes()
     scoped = b"""module ModScope;
 public lemma Divisible(Nat x, Nat k, Nat d)
     requires 0 < d

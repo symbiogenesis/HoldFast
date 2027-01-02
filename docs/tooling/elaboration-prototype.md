@@ -676,7 +676,7 @@ and unsupported constructs yield located refusals.
 
 ## Calculational proofs
 
-In the [triangular sum proof](../../examples/induction.hf), the successor
+In the [triangular sum proof](../../stdlib/arithmetic/Induction.hf), the successor
 case of `Triangle` doubles the sum, distributes the factor of two and
 uses the induction hypothesis on the smaller sum.
 
@@ -710,7 +710,7 @@ on a natural number. Recursive references require a direct call, even in a
 `by` expression. Writing `by Triangle` would let inference choose the
 recursive argument without checking descent. Write `by Triangle(k)` so the
 elaborator can check that the measure strictly decreases.
-Other arguments can change. In the [triangular sum proof](../../examples/induction.hf),
+Other arguments can change. In the [triangular sum proof](../../stdlib/arithmetic/Induction.hf),
 `SplitTriangle(left, right)` uses `decreases left + right`. When
 `left` is `Succ(k)`, the call `SplitTriangle(right, k)` decreases the
 sum by one, even if `right` is larger than `left`. Using just
@@ -958,9 +958,9 @@ In the [Playground](../index.html?example=grid#playground), run
 `Offset(2, 3, 4, 8)` to get `19`. The next two suggestions divide by
 the width and take the remainder to recover row 2 and column 3.
 
-The [grid example](../../examples/arithmetic.hf) uses a row number and
+The [grid arithmetic module](../../stdlib/arithmetic/Arithmetic.hf) uses a row number and
 column number starting at zero. A row holds `width` cells. Run
-`python tools/run.py holdfast audit examples/arithmetic.hf` to check the
+`python tools/run.py holdfast audit stdlib/arithmetic/Arithmetic.hf` to check the
 definitions and proofs with Rocq and inspect the assumptions.
 
 ```hf
@@ -1011,7 +1011,7 @@ Both `Slot(6, 5, 8)` and `Slot(6, 13, 8)` return `3`. The second move
 includes one extra turn.
 
 For a nonzero `size`, adding any number of complete turns to a circular
-buffer index leaves the slot unchanged. The [number theory example](../../examples/number_theory.hf)
+buffer index leaves the slot unchanged. The [number theory module](../../stdlib/arithmetic/NumberTheory.hf)
 proves this property without repeating the formula in the proof.
 
 ```hf

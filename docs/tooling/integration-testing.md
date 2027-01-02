@@ -93,11 +93,11 @@ public declarations with at least one `ensures` clause.
 [[case]]
 name = "inverse"
 kind = "proof"
-source = "examples/arithmetic.hf"
+source = "stdlib/arithmetic/Arithmetic.hf"
 required_claims = ["Arithmetic.Offset", "Arithmetic.RecoverOffset"]
 ```
 
-This checks the [arithmetic example](../../examples/arithmetic.hf).
+This checks the [arithmetic module](../../stdlib/arithmetic/Arithmetic.hf).
 A locked package can use `workspace` and `lock` in place of `source`.
 Add [production_lock](tooling-protocols.md#locked-client-isolation) to
 compare the production package with its projection from the client build.
