@@ -9,7 +9,7 @@ import starter
 from toolchain import packages
 
 type Object = dict[str, object]
-CALLER = "examples/math-packages/settings/Lookup.hf"
+CALLER = "examples/library-clients/settings/Lookup.hf"
 SORT = "stdlib/sequences/byte-sequences/PairedSort.hf"
 SEARCH = "stdlib/sequences/byte-sequences/Search.hf"
 NATIVE = "duplicate-and-miss"

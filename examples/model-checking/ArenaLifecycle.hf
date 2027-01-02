@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// [Fixed-capacity arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial).
+// [Fixed-capacity arena trial](../../docs/language/systems-profile.md#fixed-capacity-arena-trial).
 module Examples.ArenaLifecycle;
 
 public machine ArenaLifecycle

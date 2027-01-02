@@ -8,7 +8,7 @@ ROOT = TOOLS.parent
 
 
 def _literal_context() -> None:
-    inferred = (ROOT / "examples" / "dependent.hf").read_bytes()
+    inferred = (ROOT / "examples/proofs/DependentTypes.hf").read_bytes()
     explicit = inferred.replace(b"requires limit <= 8\n", b"requires limit <= 8usize\n").replace(
         b"i += 1;", b"i += 1usize;",
     )

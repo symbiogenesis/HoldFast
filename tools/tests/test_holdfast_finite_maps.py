@@ -397,7 +397,7 @@ def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
         shutil.copytree(ROOT / "stdlib/math/finite-maps", workspace / "finite-maps")
-        shutil.copytree(ROOT / "examples/math-packages/roster", workspace / "roster")
+        shutil.copytree(ROOT / "examples/library-clients/roster", workspace / "roster")
         provider = workspace / "finite-maps/Maps.hf"
         client = workspace / "roster/Shifts.hf"
         lock = directory / "roster.lock"

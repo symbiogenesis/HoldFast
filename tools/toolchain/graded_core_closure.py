@@ -174,7 +174,7 @@ def bounded_bytes_gallina(root: Path) -> bytes:
 
 def fifo_jobs_gallina(root: Path) -> bytes:
     """Bind the [FIFO transfer](../rocq/fifo_job_transfer.v) to the record-slot client."""
-    return _provider_gallina(root, "examples/fifo_jobs.hf")
+    return _provider_gallina(root, "examples/memory/FifoJobs.hf")
 
 
 def rain_gallina(root: Path) -> bytes:

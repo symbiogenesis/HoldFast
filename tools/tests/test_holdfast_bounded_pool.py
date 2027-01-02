@@ -82,7 +82,7 @@ def _typed_links() -> None:
 
 
 def _link_client() -> None:
-    source = (TOOLS.parent / "examples/pool_links.hf").read_bytes()
+    source = (TOOLS.parent / "examples/memory/PoolLinks.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
         checked = elaborate.elaborate(source, parsed)

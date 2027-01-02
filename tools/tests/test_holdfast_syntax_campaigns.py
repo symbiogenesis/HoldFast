@@ -123,7 +123,7 @@ def _independent_oracle_and_refusal_controls() -> None:
     )
 
     repo_root = TOOLS.parent
-    for rel in ("examples/pure.hf", "examples/constants.hf", "examples/expressions.hf"):
+    for rel in holdfast_parser.PURE_EXAMPLES:
         raw = (repo_root / rel).read_bytes()
         oracle_env = campaigns.IndependentPureAstOracle.parse(raw)
         holdfast_parser._validate_tree(oracle_env["ast"], raw)

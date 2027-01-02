@@ -60,7 +60,7 @@ public usize CountUpTo(usize limit)
 | After each step | Only `i < limit` lets the loop run. Adding one keeps `i <= limit` and reduces the remaining count `limit - i` by one. |
 | At the return | The loop stops when `i >= limit`. The invariant still says `i <= limit`. Both can hold only if `i == limit`. |
 
-The [full example](../../examples/dependent.hf) also shows how to prove
+The [full example](../../examples/proofs/DependentTypes.hf) also shows how to prove
 that two expressions have the same value.
 
 ## The specification gap
@@ -148,7 +148,7 @@ module containing `CountUpTo`. The second checks a set of proofs, audits
 their assumptions and independently rechecks the compiled modules.
 
 ```shell
-python tools/run.py holdfast-parser elaborate examples/dependent.hf
+python tools/run.py holdfast-parser elaborate examples/proofs/DependentTypes.hf
 python tools/run.py holdfast-parser elaborate-qualify
 ```
 

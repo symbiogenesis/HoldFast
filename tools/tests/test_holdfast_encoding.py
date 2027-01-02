@@ -112,7 +112,7 @@ def _refusals() -> None:
         workspace = directory / "packages"
         for package in ("values", "text", "uint16-codec"):
             shutil.copytree(ROOT / "stdlib/core" / package, workspace / package)
-        shutil.copytree(ROOT / "examples/math-packages/encoding", workspace / "encoding")
+        shutil.copytree(ROOT / "examples/library-clients/encoding", workspace / "encoding")
         lock = directory / "encoding.lock"
         packages.lock_package(ROOT, workspace, "encoding", "v1", lock)
         text = workspace / "text/Text.hf"

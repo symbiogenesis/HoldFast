@@ -70,6 +70,17 @@ def _owner_drift() -> None:
         ensure("exposed" in generated["textmate/holdfast.tmLanguage.json"], "lexical grammar retained old owner")
 
 
+def _example_sources() -> None:
+    with temporary_directory() as root:
+        names = ("Entry.hf", "clients/Lookup.hf", "clients/v2/Lookup.hf")
+        for name in (*names, "clients/README.md"):
+            path = root / "examples" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        ensure(qualification._example_sources(root) == {name: root / "examples" / name for name in names},
+               "highlight qualification missed a source or merged distinct package revisions")
+
+
 def _output_refusals() -> None:
     with temporary_directory(prefix="holdfast-highlight-output-") as root:
         (root / "out").mkdir()
@@ -166,6 +177,7 @@ def cases() -> list[Case]:
     return [Case("generated assets bind canonical syntax", _generated),
             Case("higher-order rules and conflicts share specializations", _higher_order_rules),
             Case("canonical keyword changes invalidate all projections", _owner_drift),
+            Case("nested examples keep distinct source paths", _example_sources),
             Case("reports refuse source and consumer aliases", _output_refusals),
             Case("publication refuses changed Node and source bytes", _stale_publication),
             Case("syntax qualification refuses an unapproved Node binary before launching it", _node_admission),

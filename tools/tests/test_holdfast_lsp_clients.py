@@ -920,7 +920,7 @@ def _protocol_probe() -> None:
     probes = [{"method": f"textDocument/{method}", "sent": 2, "status": "exercised"}
               for method in ("didOpen", "hover", "semanticTokens/full/delta")]
     cell = {"spec": "3.17", "clientProfile": "neovim", "positionEncoding": "utf-16",
-            "files": ["constants.holdfast", "arithmetic.holdfast"], "capabilities": probes,
+            "files": ["Expressions.holdfast", "Constants.holdfast"], "capabilities": probes,
             "report": {"suppressed": 0, "violations": []}}
     result = {"cells": [cell]}
     payload = {"command": "check", "ok": True, "result": result}

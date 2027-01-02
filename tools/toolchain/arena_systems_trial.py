@@ -843,7 +843,7 @@ _ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
 
 
 def _run_model_check(root: Path) -> dict[str, object]:
-    example_path = root / "examples" / "arena_lifecycle.hf"
+    example_path = root / "examples/model-checking/ArenaLifecycle.hf"
     source = example_path.read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
@@ -866,7 +866,7 @@ def _run_model_check(root: Path) -> dict[str, object]:
     ):
         raise TypeError(f"unexpected model_check result shape: {result!r}")
     return {
-        "source": "examples/arena_lifecycle.hf",
+        "source": example_path.relative_to(root).as_posix(),
         "machine": "ArenaLifecycle",
         "verdict": "safe",
         "states_explored": states_raw,

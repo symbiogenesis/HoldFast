@@ -80,15 +80,15 @@ def _examples_module_correspondence_case() -> None:
     ensure(len(cs_calls) >= 5, f"expected resolved calls in copy_service.hf, got {cs_calls!r}")
 
     wc_rep = frontend_correspondence.check_module_correspondence(
-        ROOT, ROOT / "examples" / "word_count.hf", replay_rocq=False, ccomp_path=optional_ccomp,
+        ROOT, ROOT / "examples/systems/WordCount.hf", replay_rocq=False, ccomp_path=optional_ccomp,
     )
     ensure(
         wc_rep.get("c11_lowering_applicable") is False
         and "Nat" in cast("str", wc_rep.get("c11_lowering_refusal", "")),
-        f"word_count.hf should report Nat refusal for C11 lowering: {wc_rep!r}",
+        f"WordCount.hf should report Nat refusal for C11 lowering: {wc_rep!r}",
     )
     wc_lemmas = cast("list[str]", wc_rep.get("word_proof_lemmas", []))
-    ensure(len(wc_lemmas) >= 1, f"expected word_proof_lemmas for word_count.hf: {wc_lemmas!r}")
+    ensure(len(wc_lemmas) >= 1, f"expected word_proof_lemmas for WordCount.hf: {wc_lemmas!r}")
 
     with temporary_directory() as tmp:
         path = tmp / "mixed.hf"

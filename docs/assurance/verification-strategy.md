@@ -893,7 +893,7 @@ combines graded capture, continuation handling, cancellation and cells.
 ### Surface examples <a id="an-ideal-surface"></a>
 
 The [language reference](../language/reference.md) describes current syntax and
-support. The [authored dependent example](../../examples/dependent.hf) combines
+support. The [authored dependent example](../../examples/proofs/DependentTypes.hf) combines
 invariants, output loans and proof mode.
 The [packet validator](../../examples/first_slice.hf) shows the bounded
 systems subset with a concrete destination loan. The snippets below illustrate

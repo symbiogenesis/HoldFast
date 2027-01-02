@@ -962,7 +962,7 @@ def qualify_frontend_correspondence(
         packet = check_example("first_slice.hf")
         example_reports = [
             _module_report(example, resolved_ccomp, rocq_verified=False, axioms=[])
-            for example in (packet, check_example("copy_service.hf"), check_example("word_count.hf"))
+            for example in (packet, check_example("copy_service.hf"), check_example("systems/WordCount.hf"))
         ]
         fs_explicit_src = _expand_contextual_literals(packet.index.source, packet.checked)
 

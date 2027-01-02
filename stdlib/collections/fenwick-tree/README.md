@@ -5,7 +5,7 @@ storage. For example, a scheduler can count jobs by priority and ask which
 priority contains the median job without storing a sorted list of jobs.
 
 Declare `fenwick-tree = "v1"` under `[dependencies]` as in the
-[quantiles package](../../../examples/math-packages/quantiles/holdfast-package.toml).
+[quantiles package](../../../examples/library-clients/quantiles/holdfast-package.toml).
 Import `Collections.FenwickTree`. Give the index an initialized, readable and writable
 `Span<byte>` with four bytes per bin. Queries need only read access.
 
@@ -24,7 +24,7 @@ Both calls succeed. This represents five observations, in sorted order
 | `FenwickTree.SelectByRank(in tree, 5u32, ref bin)` | Returns `false` and preserves `bin` |
 | `FenwickTree.Remove(ref tree, 1usize, 3u32)` | Returns `false` and preserves every byte |
 
-The [upper median caller](../../../examples/math-packages/quantiles/Quantiles.hf)
+The [upper median caller](../../../examples/library-clients/quantiles/Quantiles.hf)
 counts all observations and selects zero-based order `total / 2`. It chooses
 the larger middle value for an even total. On empty input it leaves the
 caller's output unchanged.

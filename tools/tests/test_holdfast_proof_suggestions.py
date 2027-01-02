@@ -52,7 +52,7 @@ def _trial() -> None:
     with temporary_directory() as tmp:
         workspace = tmp / "packages"
         shutil.copytree(ROOT / "stdlib/core/ranges", workspace / "ranges")
-        shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
+        shutil.copytree(ROOT / "examples/library-clients/slices", workspace / "slices")
         client = workspace / "slices/Slices.hf"
         provider = workspace / "ranges/Ranges.hf"
         lock = tmp / "slices.lock"
@@ -148,7 +148,7 @@ def _alternatives() -> None:
     with temporary_directory() as tmp:
         workspace = tmp / "packages"
         shutil.copytree(ROOT / "stdlib/core/ranges", workspace / "ranges")
-        shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
+        shutil.copytree(ROOT / "examples/library-clients/slices", workspace / "slices")
         client = workspace / "slices/Slices.hf"
         provider = workspace / "ranges/Ranges.hf"
         lock = tmp / "slices.lock"

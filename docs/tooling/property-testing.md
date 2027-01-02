@@ -2,15 +2,15 @@
 
 # Unit examples and property tests
 
-The [dispatch example](../../examples/testing/Dispatch.hf) sends a batch only
+The [dispatch example](../../examples/testing/dispatch/Dispatch.hf) sends a batch only
 when a sender is online and the queue is ready. Its unit test checks the
 online sender with an empty queue. Its property compares the result with
 `online && ready` for all four inputs.
 
 ```console
-python tools/run.py holdfast test examples/testing/Dispatch.hf --unit
-python tools/run.py holdfast test examples/testing/Dispatch.hf --property
-python tools/run.py holdfast test examples/testing/Dispatch.hf --case PropertySend --replay '[true,false]'
+python tools/run.py holdfast test examples/testing/dispatch/Dispatch.hf --unit
+python tools/run.py holdfast test examples/testing/dispatch/Dispatch.hf --property
+python tools/run.py holdfast test examples/testing/dispatch/Dispatch.hf --case PropertySend --replay '[true,false]'
 ```
 
 These commands require the [native tools](../../tools/README.md#native-tooling).

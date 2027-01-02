@@ -743,7 +743,7 @@ The [pure translation contract](../tooling/pure-prototype.md) landed at
 functions, immutable bindings, branches and prior-function calls, then emits
 hygienic Gallina definitions bound to exact source bytes. Diagnostics retain source
 locations; rejected source and failed atomic file writes preserve existing output.
-The [authored example](../../examples/pure.hf) and independent expected
+The [authored example](../../examples/basics/PureFunctions.hf) and independent expected
 terms exercise the fragment. Boolean equality binds operands once to keep emitted
 text linear in source size.
 
@@ -766,7 +766,7 @@ The [surface contract](../tooling/pure-prototype.md#source-fragment) landed at
 `2cac393c` before the parser correction. Public declarations and parameters put
 types first, Boolean types use `bool`, and immutable locals precede explicit
 returns or fully returning `if (condition)` blocks. The
-[example](../../examples/pure.hf), independent term oracle and rejection
+[example](../../examples/basics/PureFunctions.hf), independent term oracle and rejection
 cases use those conventions from the
 [proposed surface](verification-strategy.md#an-ideal-surface).
 The superseded prototype spellings, missing returns, trailing statements,
@@ -793,9 +793,9 @@ Two fresh builds reproduced identical lexer, parser, interface and native
 executable bytes. The development parser passed all
 `70` independent pure AST, precedence/associativity, original-byte span, LF/CRLF/bare-CR
 and UTF-8 comment, syntax-vs-semantics separation, and refusal (`syntax`,
-`unsupported`, `encoding`, `limit`) fixtures, plus [examples/pure.hf](../../examples/pure.hf),
-[examples/constants.hf](../../examples/constants.hf) and
-[examples/expressions.hf](../../examples/expressions.hf). Q25h owns checked parsing and Python-parser retirement. Authoring and qualification spanned parser batches, so actuals are unavailable.
+`unsupported`, `encoding`, `limit`) fixtures, plus [examples/basics/PureFunctions.hf](../../examples/basics/PureFunctions.hf),
+[examples/basics/Constants.hf](../../examples/basics/Constants.hf) and
+[examples/basics/Expressions.hf](../../examples/basics/Expressions.hf). Q25h owns checked parsing and Python-parser retirement. Authoring and qualification spanned parser batches, so actuals are unavailable.
 
 Landed: Tier A. Independent full reads cover the pure Menhir grammar, AST and
 span construction, resource/depth limits, generator-output terms and local WSL
@@ -822,9 +822,9 @@ completeness, unambiguity, positive precedence, bare-local refusal,
 empty-module rejection and zero-fuel timeout. The extracted OCaml parser
 used the shared UTF-8 lexer without code-backend Menhir tables, passing all 70
 pure qualification fixtures, matching the Menhir development parser byte-for-byte on
-[examples/pure.hf](../../examples/pure.hf),
-[examples/constants.hf](../../examples/constants.hf) and
-[examples/expressions.hf](../../examples/expressions.hf), and agreeing across
+[examples/basics/PureFunctions.hf](../../examples/basics/PureFunctions.hf),
+[examples/basics/Constants.hf](../../examples/basics/Constants.hf) and
+[examples/basics/Expressions.hf](../../examples/basics/Expressions.hf), and agreeing across
 all `173` [migration fixtures](../tooling/parser.md#executable-migration-preparation)
 (`0` differences). [`parse_checked`](../../tools/toolchain/parser_checked.py) and
 [`holdfast.parse_module`](../../tools/toolchain/__init__.py) now serve all pure HoldFast
@@ -908,7 +908,7 @@ contract and positive, conflict, malformed-input and incomplete-exploration case
 Accepted on 2026-11-08 under the
 [mathematical elaboration contract](../tooling/elaboration-prototype.md).
 The schema-2 elaborator ([tools/toolchain/elaborate.py](../../tools/toolchain/elaborate.py)
-and its `elaborate_*.py` submodules) and [examples/dependent.hf](../../examples/dependent.hf)
+and its `elaborate_*.py` submodules) and [examples/proofs/DependentTypes.hf](../../examples/proofs/DependentTypes.hf)
 support generic and ghost-index telescopes, predicative universes `Type`/`Type<n>`,
 dependent callables and type families, higher-order bidirectional inference,
 length-indexed `Vec<T, n>` and `Fin<n>` lookup, products, `char` Unicode scalar
@@ -1138,7 +1138,7 @@ Both Menhir entries, the pure compiler, the mathematical elaborator and LSP
 signature/hover facts support `const` callable modifiers (preserving ordinary
 runtime calls) and `const` value parameters (checked symbolically in definitions
 and specialized on closed static arguments in declaration order).
-The [constants example](../../examples/constants.hf) combines a static configuration
+The [constants example](../../examples/basics/Constants.hf) combines a static configuration
 with runtime data, and pure specialization bounds expanded terms and retained
 argument text before Gallina emission.
 
@@ -1500,7 +1500,7 @@ negation (`!`), short-circuit conjunction/disjunction (`&&`, `||`), non-chaining
 comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`) and saturating natural subtraction
 (`-`), with exact-source native decoding, once-only left-to-right operand
 evaluation, bounded short-circuit static evaluation, canonical formatting and
-runnable [playground examples](../../examples/expressions.hf).
+runnable [playground examples](../../examples/basics/Expressions.hf).
 
 Independent operator, precedence, AST/span, short-circuit limit and refusal
 controls ([test_holdfast_expressions.py](../../tools/tests/test_holdfast_expressions.py)),
@@ -3217,7 +3217,8 @@ the source-byte counter and three child process IDs from the deterministic
 packet fixture. The native harness exercised the same recorder while compiling
 the packet proof, auditing assumptions, running `rocqchk` and lowering to C.
 Each seven-pair pure benchmark passed the 25% elapsed-overhead budget on
-`examples/pure.hf` and `examples/expressions.hf`. A fresh process rechecked
+the original [pure functions](../../examples/basics/PureFunctions.hf) and
+[expressions](../../examples/basics/Expressions.hf) examples. A fresh process rechecked
 each report. That budget applies to these workloads and measured intervals.
 The retained estimate is 8 h (4–12), actual n/a for this parallel batch.
 
@@ -6407,10 +6408,10 @@ clears the new grant and produces a four-transition counterexample. The
 focused suite checks simultaneous writes, initial invariant failure, search
 limits, and unsupported or ill-typed input.
 [Checker contract](../language/reference.md#finite-state-model-checking) ·
-[Arena source](../../examples/arena_lifecycle.hf) ·
+[Arena source](../../examples/model-checking/ArenaLifecycle.hf) ·
 [Model checking controls](../../tools/tests/test_holdfast_model_check.py)
 
-The [copy history model](../../examples/copy_history.hf) checks four
+The [copy history model](../../examples/model-checking/CopyHistory.hf) checks four
 [event guarantees](../tooling/model-checking.md#checking-every-event).
 The controls replay violations of publication, reclamation, delivery order
 and outcome uniqueness and detect a bad step back to the initial state.
@@ -6594,7 +6595,7 @@ deferred under [Q25ff](../../PLAN.md#q25ff).
 ## Q25ek · Qualify functional and target leakage claims for tag verification
 
 Partial delivery on 2026-12-03 (`holdfast-parser check-secret-tag`):
-[tag_verify.hf](../../examples/tag_verify.hf) (`Examples.TagVerify`),
+[TagVerify.hf](../../examples/systems/TagVerify.hf) (`Examples.TagVerify`),
 [secret_tag_verify.v](../../tools/rocq/secret_tag_verify.v) (`SecretTagVerify`,
 7 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`), and
 [secret_tag_trial.py](../../tools/toolchain/secret_tag_trial.py) qualify
@@ -6616,7 +6617,7 @@ Partial delivery on 2026-12-03 (`holdfast-parser check-arena-trial`):
 [arena_systems_trial.v](../../tools/rocq/arena_systems_trial.v)
 (`ArenaSystemsTrial`, 8 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and
 [arena_systems_trial.py](../../tools/toolchain/arena_systems_trial.py) join
-[arena_lifecycle.hf](../../examples/arena_lifecycle.hf) CPU model checking
+[ArenaLifecycle.hf](../../examples/model-checking/ArenaLifecycle.hf) CPU model checking
 (`15` states, `14` transitions) with freestanding C11 (`-O0`/`-O2`) and
 FreeHold CompCert 3.17 assembly compilation of the 16-byte / 8-aligned bump arena and
 async device-grant lifecycle (`peak_live_payload_bytes: 4`,
@@ -7727,7 +7728,7 @@ checks this library and its changed representation in that fragment.
 ## Q25db · Qualify complete proof authorship for the frozen proof inventory
 
 Partial evidence on 2026-12-14. Rocq checked [triangular sums](../../stdlib/math/arithmetic/TriangularNumbers.hf)
-by induction on a natural measure, [price bounds](../../examples/quantifiers.hf)
+by induction on a natural measure, [price bounds](../../examples/proofs/Quantifiers.hf)
 by specializing universal premises and [remainder identities](../../stdlib/math/arithmetic/NumberTheory.hf)
 by congruence and polynomial division. The audits reported no added axioms.
 The [divisibility and packing replay](../../tools/tests/test_holdfast_divisibility.py)
@@ -7745,7 +7746,7 @@ return a witness from executable code.
 
 Rocq checked 14 public
 [range and order laws](../../stdlib/core/ranges/Ranges.hf)
-and four [importing proofs](../../examples/math-packages/slices/Slices.hf)
+and four [importing proofs](../../examples/library-clients/slices/Slices.hf)
 without added assumptions. The [controls](../../tools/tests/test_holdfast_common_laws.py)
 reject a stale lock, an inclusive upper bound, a broken maximum, an invalid
 slice offset and an overlap at touching endpoints.
@@ -7771,9 +7772,9 @@ matches and the domains of inferred binders imported from another module.
 
 ## Q25hl · Publish reusable algorithms and proofs for bounded sequences
 
-The [settings cases](../../examples/math-packages/settings/lookup.toml)
+The [settings cases](../../examples/library-clients/settings/lookup.toml)
 froze the sort, cut and first-value observations in `94370d7d`. The
-[locked caller](../../examples/math-packages/settings/Lookup.hf)
+[locked caller](../../examples/library-clients/settings/Lookup.hf)
 uses the opaque [byte search](../../stdlib/sequences/byte-sequences/Search.hf)
 partition for a first hit, a gap and a miss at the end. Removing the
 strict prefix loses the first-hit proof. Linked and standalone kernel
@@ -7849,7 +7850,7 @@ Skipped cases earn no verdict and partial runs cannot advance the baseline.
 ## Q25hm · Publish a searchable offline API and proof reference
 
 The [offline bundle](../tooling/authoring-tools.md#offline-library-reference)
-includes the [catalog](../../examples/math-packages/guide/catalog.toml),
+includes the [catalog](../../examples/library-clients/guide/catalog.toml),
 its lock, sources and a searchable page for 83 public declarations.
 The builder checks the importing packages together, then removes the
 sortedness requirement from `Locate` and checks the refusal at the call.
@@ -7893,7 +7894,7 @@ This part of [Q25hk](../../PLAN.md#q25hk) carries 144 h (88–200).
 The remaining 64 h (40–88) cover general represented ownership and
 lowering. The [13 public operations](../tooling/bounded-collections.md)
 use initialized caller spans for a vector, FIFO, map and set.
-The [locked caller](../../examples/math-packages/containers/Client.hf)
+The [locked caller](../../examples/library-clients/containers/Client.hf)
 uses only the public interfaces. The [proofs](../../tools/rocq/bounded_collections.v)
 relate the generated states to the four-slot ring model and check
 first-match search, replacement, reinsertion, exhaustion and removal.
@@ -7959,7 +7960,7 @@ added assumptions. They relate generated post-states to the logical
 sequence for every representable capacity, including zero. Enqueue
 preserves the prefix and writes only the free slot. Repeated dequeue
 drains in order, including across wraparound. The
-[locked client](../../examples/math-packages/containers/Client.hf)
+[locked client](../../examples/library-clients/containers/Client.hf)
 checks dispatch status and refusal. A changed wrapped byte first fails
 the [native comparison](../../tools/tests/test_holdfast_bounded_collections.py)
 at capacity five. Represented ownership, relocation, iteration and
@@ -8146,7 +8147,7 @@ This part of [Q25hk](../../PLAN.md#q25hk) carries 30 h (18–42).
 Q25hk retains 14 h (10–18).
 
 Seven Rocq laws and seven authored guarantees cover the
-[slot client](../../examples/collection_slots.hf). A live element loan
+[slot client](../../examples/memory/CollectionSlots.hf). A live element loan
 prevents a move. The [C11 comparisons](../../tools/tests/test_holdfast_bounded_collections.py)
 exercise every capacity from zero to 256, all byte keys, each FIFO
 head and reuse after [relocation](../tooling/bounded-collections.md#moving-the-backing-store).
@@ -8161,7 +8162,7 @@ executable faults fail. General release lowering remains open.
 This part of [Q25aw](../../PLAN.md#q25aw) carries 8 h (5–11).
 Q25aw retains 26 h (20–32).
 
-The [represented counter](../../examples/word_count_spans.hf)
+The [represented counter](../../examples/systems/WordCountSpans.hf)
 copies a new key to caller storage and updates an existing key without
 copying. The [comparison](../../tools/tests/test_holdfast_word_count_spans.py)
 checks 40,002 calls at each of two C11 optimization levels, including
@@ -8898,12 +8899,12 @@ cell composition, target correspondence, costs and admission.
 
 ## Q25kq · Prove lexicographic descent across locked mathematical packages
 
-The [row walk](../../examples/row_walk.hf) resets a cell counter each
+The [row walk](../../examples/proofs/RowWalk.hf) resets a cell counter each
 time it opens a row. The [induction rule](../tooling/elaboration-prototype.md#induction)
 checks two to four ordered natural measures with nested structural
 inductions. It leaves later measures unconstrained after a strict decrease.
 The [walk library](../../stdlib/math/grid-traversal/GridTraversal.hf) exports
-the count law to a [raster client](../../examples/math-packages/raster/Scan.hf).
+the count law to a [raster client](../../examples/library-clients/raster/Scan.hf).
 The [checks](../../tools/tests/test_holdfast_induction.py) replay the locked
 packages and challenge stalled, growing and reversed measures, the reset
 equation and the importing client's guard. This 48 h part of
@@ -8916,7 +8917,7 @@ for executable definitions is unchanged.
 
 The [dispatch library](../../stdlib/math/dispatch/Dispatch.hf)
 derives a budget from work and limit calls that share a round. The
-[schedule client](../../examples/math-packages/schedule/Pair.hf) applies
+[schedule client](../../examples/library-clients/schedule/Pair.hf) applies
 the result twice. [Instance search](../tooling/elaboration-prototype.md#using-universal-premises)
 joins applications with consistent arguments, checks dependent domains in
 order and can discharge guards with one round of other rules. Search
@@ -8931,7 +8932,7 @@ This part of [Q25db](../../PLAN.md#q25db) covers 32 h.
 
 The [simulation theorem](../../stdlib/math/simulation/Simulation.hf)
 preserves a relation between two state types after any equal number of
-steps. A [locked client](../../examples/math-packages/cursor/Offset.hf)
+steps. A [locked client](../../examples/library-clients/cursor/Offset.hf)
 instantiates it at a natural address and a cursor record. Qualified calls
 check visibility and specialize binder domains for the current application.
 The [replay](../../tools/tests/test_holdfast_simulation.py) refuses a
@@ -9128,7 +9129,7 @@ The [placement proofs](../../tools/rocq/arena_placement.v) replay 13
 theorems over the generated HoldFast predicates with an empty assumptions
 audit. The [focused cases](../../tools/tests/test_holdfast_arena_placement.py)
 reject weakened access and reservation bounds. They compare the 16 original
-placements and [seven additional cases](../../examples/arena_placement_expanded.json)
+placements and [seven additional cases](../../tools/tests/fixtures/arena-placement-cases.json)
 with the ArenaPlan CLI. The [C11 generator](arena-placement.md#consume-the-header)
 continues to require one unreserved pool and one interval per buffer.
 [Device qualification](../../PLAN.md#q25bs) remains separate.
@@ -9207,7 +9208,7 @@ conditional execution in Clight.
 The [generic proof](../../tools/rocq/owned_fifo.v) covers enqueue into
 vacancies, dequeue, transfer and reclamation under exclusive access and
 an address-specific relocation law. The [record proof](../../tools/rocq/fifo_job_transfer.v)
-connects the four buffer post-states of [job transfer](../../examples/fifo_jobs.hf)
+connects the four buffer post-states of [job transfer](../../examples/memory/FifoJobs.hf)
 to the abstract owners. The [checks](../../tools/tests/test_holdfast_owned_fifo.py)
 audit 18 statements without assumptions and cover live loans, malformed
 sources and two C mutations. The C oracle covers all heads and live
@@ -9256,14 +9257,14 @@ assumptions. The v1 package keeps its original HoldFast contracts.
 ## Q25ma · Compose stable sorting and lookup through public contracts
 
 In settings v2, [`Sort`](../../stdlib/sequences/byte-sequences/PairedSort.hf)
-and [`Prepare`](../../examples/math-packages/settings/v2/Lookup.hf) each
+and [`Prepare`](../../examples/library-clients/settings/v2/Lookup.hf) each
 publish five laws covering acceptance, unchanged bytes on refusal, stability
 and order. A [shared proof](../../tools/toolchain/paired_network.v) relates
 each generated network to the [stable row model](../../tools/rocq/paired_sort.v).
 Changing the private network from offsets 0, 1, 0 to 1, 0, 1 required a fresh
 lock, elaboration and binding. The same provider proof handles both orders.
 
-A separate author wrote the [importing package](../../examples/math-packages/settings-caller/Resolve.hf)
+A separate author wrote the [importing package](../../examples/library-clients/settings-caller/Resolve.hf)
 and [retained proof](../../tools/tests/fixtures/settings_caller_v2.v) against
 the [public interface](../../tools/tests/fixtures/settings_api_v2.v). The
 caller has one effect clause, two entry requirements for access and
@@ -10028,7 +10029,7 @@ and the wider handler and cell laws.
 
 The [HoldFast definitions](../../stdlib/graded/erasure/Erasure.hf)
 cover purity, slot use and erasure for all 14 constructors. The
-[importer](../../examples/math-packages/weakening/Weakening.hf)
+[importer](../../examples/library-clients/weakening/Weakening.hf)
 distinguishes discarded values from captures under two binders.
 The [adapter](../../tools/tests/fixtures/term_renaming.v#erasure) checks
 five more inventory statements. Two still use Rocq results for typed
@@ -10119,7 +10120,7 @@ Five faults distinguish missing checks and copying beyond the new payload.
 
 The [HoldFast evaluator](../../stdlib/graded/graded-evaluation/Evaluation.hf)
 covers all 14 constructors for arbitrary environments and fuel. Its
-[importer](../../examples/math-packages/evaluation/Observations.hf)
+[importer](../../examples/library-clients/evaluation/Observations.hf)
 checks pure value progress, divergence and vector outcomes. The
 [correspondence proof](../../tools/tests/fixtures/term_renaming.v#evaluation)
 adds four inventory statements. [Zero-demand accounting](../../tools/tests/fixtures/term_renaming.v#pure_progress)
@@ -10131,7 +10132,7 @@ typed simulation and the adapters for the executable witnesses.
 ## Q25nz · Check typing demand widths and conversion refusal through a locked importer
 
 The [typing package](../../stdlib/tensor/typing/Typing.hf)
-and [locked importer](../../examples/math-packages/bindings/Bindings.hf)
+and [locked importer](../../examples/library-clients/bindings/Bindings.hf)
 add four inventory statements. The [projection](../../tools/tests/fixtures/demand_vectors.v#projection)
 and [row check](../../tools/tests/fixtures/demand_vectors.v#check_rows)
 cover both demand vectors of a typing derivation and exclude a conversion
@@ -11415,7 +11416,7 @@ pending verdicts through opaque forwarding and refuse dropped results.
 The [aggregate checks](../../tools/tests/test_holdfast_elaborate.py#_mandatory_result_use)
 track both verdicts through a generic constructor that swaps their order.
 Dropping either an input or the second field fails checking.
-Rocq checks the [frame client](../../examples/math-packages/encoding/Frames.hf)
+Rocq checks the [frame client](../../examples/library-clients/encoding/Frames.hf)
 against its definition. A [C driver](../../tools/tests/fixtures/encoding.c)
 checks both error cases and success over all 16,777,216 input pairs.
 The [lowering rule](../tooling/elaboration-prototype.md#encoding-a-field)
@@ -13045,7 +13046,7 @@ rank and an omitted edge on either side.
 
 The [instance generator](../../tools/toolchain/model_replay.py#refinement)
 proves the abstract response, concrete trigger reachability and absence of
-a concrete violation in the same replay. The [retry example](../../examples/retry_refinement.hf)
+a concrete violation in the same replay. The [retry example](../../examples/model-checking/RetryRefinement.hf)
 covers nine concrete states, fourteen edges and at most two consecutive
 hidden steps. The audit checks empty assumptions and `rocqchk`.
 The checker [rejects an unreachable concrete trigger](../../tools/tests/test_holdfast_model_refinement.py#_response)
@@ -13366,7 +13367,7 @@ each produce a mismatch.
 
 ## Q25ys · Share checked bindings across constructor alternatives
 
-The [retry example](../../examples/grouped_matchers.hf) passes its executable
+The [retry example](../../examples/basics/GroupedMatchers.hf) passes its executable
 test and proof audit. The [matcher checks](../../tools/tests/test_holdfast_grouped_matchers.py)
 compare compact and explicit alternatives in generated C, check one
 evaluation of the subject and exercise reordered bindings. Controls cover
@@ -13633,7 +13634,7 @@ keeps the alternate settings implementation out of the installed lesson.
 
 ## Bounded deque and priority queue
 
-The [locked client](../../examples/math-packages/containers/Jobs.hf)
+The [locked client](../../examples/library-clients/containers/Jobs.hf)
 uses the deque for retries and inspects the next job by priority.
 The [replay](../../tools/tests/test_holdfast_bounded_collections.py#_client)
 checks the provider and client contracts. The [deque driver](../../tools/tests/fixtures/deque.c)
@@ -13647,7 +13648,7 @@ which specify the returned pair relative to the selected index.
 The [library checks](../../tools/tests/test_holdfast_stdlib.py) build
 each [library revision](../../stdlib/README.md#mathematical-models-and-proofs)
 without the example tree and compare module identities with the offline
-reference. Rocq replayed the [guide](../../examples/math-packages/guide/holdfast-package.toml)
+reference. Rocq replayed the [guide](../../examples/library-clients/guide/holdfast-package.toml)
 with the importing clients and the [signed and unsigned searches](../../stdlib/sequences/word-search/WordSearch.hf).
 The [map replay](../tooling/map-replay.md) checks the same roster against
 both library revisions. The [search checks](../../tools/tests/test_holdfast_lower_bound.py)
@@ -13677,19 +13678,19 @@ The [equal-range checks](../../tools/tests/test_holdfast_cuts.py)
 replay the [partition and iteration proofs](../../stdlib/sequences/sorted-ranges/SortedRanges.v)
 and compare native results with a scan for every byte query. The
 [Fenwick checks](../../tools/tests/test_holdfast_rank.py) replay the
-declared source contracts through the [median caller](../../examples/math-packages/quantiles/Quantiles.hf).
+declared source contracts through the [median caller](../../examples/library-clients/quantiles/Quantiles.hf).
 The [native oracle](../../tools/tests/fixtures/rank.c) checks the indexed
 counts, order statistics, restoration and access bounds against a flat
 histogram. [Representation and proof scope](../../stdlib/collections/fenwick-tree/README.md#check-the-contracts)
 
 Rocq checked the [queue's order and work laws](../../tools/tests/test_holdfast_queues.py)
-and the [worklist](../../examples/math-packages/worklist/Worklist.hf)
+and the [worklist](../../examples/library-clients/worklist/Worklist.hf)
 where two polls of one snapshot repeat a reversal. The
 [trie checks](../../tools/tests/test_holdfast_tries.py) cover key comparison,
 updates, pruning and longest-prefix selection through the
-[routing client](../../examples/math-packages/routing/Table.hf).
+[routing client](../../examples/library-clients/routing/Table.hf).
 The [matrix checks](../../tools/tests/test_holdfast_matrices.py) replay
-typed contractions, fusion and the [two-hop count](../../examples/math-packages/connections/Connections.hf),
+typed contractions, fusion and the [two-hop count](../../examples/library-clients/connections/Connections.hf),
 and reject mismatched dimensions and a skipped reduction step.
 
 ## Benchmark controls and arena observations

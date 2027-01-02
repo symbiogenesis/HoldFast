@@ -26,9 +26,9 @@ of deliveries after each call.
 [[case]]
 name = "transport"
 kind = "integration"
-source = "examples/testing/Dispatch.hf"
-harness = "examples/testing/client.c"
-providers = ["examples/testing/transport.c"]
+source = "examples/testing/dispatch/Dispatch.hf"
+harness = "examples/testing/dispatch/client.c"
+providers = ["examples/testing/dispatch/transport.c"]
 expected_trace = ["offline", "waiting", "delivered-once"]
 expected_stdout = ""
 timeout_seconds = 10
@@ -123,14 +123,14 @@ establish that the statement captures the intended requirement.
 
 ## Pin a diagnostic to source text
 
-The [overlapping call](../../examples/copy_service_cases/overlapping.hf)
+The [overlapping call](../../examples/testing/copy-service/Overlapping.hf)
 passes a shared slice and a mutable slice that both cover byte one.
 
 ```toml
 [[case]]
 name = "overlapping-loans"
 kind = "reject"
-source = "examples/copy_service_cases/overlapping.hf"
+source = "examples/testing/copy-service/Overlapping.hf"
 diagnostic = { kind = "type", at = "in src, ref dst", rule = "loan.span-argument-disjointness", related = ["in src", "ref dst"] }
 ```
 

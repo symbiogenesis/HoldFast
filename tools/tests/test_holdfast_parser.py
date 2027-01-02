@@ -274,7 +274,7 @@ def _qualification_freshness() -> None:
     with temporary_directory(prefix="holdfast-parser-") as root:
         output = root / "build"
         output.mkdir()
-        example = root / "examples/pure.hf"
+        example = root / "examples/basics/PureFunctions.hf"
         example.parent.mkdir(parents=True)
         source = b"module M; public Nat F() { return 1; }\r\n"
         inputs, toolchain = {"source": "original"}, {"compiler": "original"}
@@ -282,8 +282,8 @@ def _qualification_freshness() -> None:
         surface_fixture.parent.mkdir(parents=True)
         surface_oracle, syntax_helper = (root / name for name in parser.SURFACE_ORACLE_INPUTS)
         surface_oracle.parent.mkdir(parents=True)
-        constant_example = example.with_name("constants.hf")
-        expression_example = example.with_name("expressions.hf")
+        constant_example = example.with_name("Constants.hf")
+        expression_example = example.with_name("Expressions.hf")
         constant_source = source + b"// const"
         expression_source = source + b"// expressions"
         for change in ("source", "toolchain", "runtime", "generated", "executable", "example", "surface", "oracle",
@@ -343,10 +343,10 @@ def _qualification_freshness() -> None:
                         path: hashlib.sha256((root / path).read_bytes()).hexdigest()
                         for path in (*parser.SURFACE_ORACLE_INPUTS, *parser.QUALIFICATION_EXAMPLES)
                     }, "qualification omitted fixture input identities")
-                    ensure(report["example"] == {"path": "examples/pure.hf",
+                    ensure(report["example"] == {"path": "examples/basics/PureFunctions.hf",
                                                   "source_sha256": hashlib.sha256(source).hexdigest()},
                            "qualification omitted tested example byte identity")
-                    ensure(report["expression_example"] == {"path": "examples/expressions.hf",
+                    ensure(report["expression_example"] == {"path": "examples/basics/Expressions.hf",
                                                              "source_sha256": hashlib.sha256(expression_source).hexdigest()},
                            "qualification omitted tested extended-expression example identity")
                     entries = report["syntax_entries"]

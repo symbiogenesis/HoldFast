@@ -13,7 +13,7 @@ ROOT = TOOLS.parent
 def _policy_client() -> None:
     with temporary_directory() as workspace:
         shutil.copytree(ROOT / "stdlib/collections/key-policies", workspace / "key-policies")
-        shutil.copytree(ROOT / "examples/math-packages/key-client", workspace / "key-client")
+        shutil.copytree(ROOT / "examples/library-clients/key-client", workspace / "key-client")
         lock = workspace / "tags.lock"
         packages.lock_package(ROOT, workspace, "key-client", "v1", lock)
         report = assurance_presets.evaluate_package_assurance(

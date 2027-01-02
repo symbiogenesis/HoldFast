@@ -50,7 +50,7 @@ MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
 
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 _TARGET_TOOLS: Final = ("ccomp", "simulator", "profile")
-_FRONTEND_EXAMPLES: Final = (first_slice.EXAMPLE, "examples/copy_service.hf", "examples/word_count.hf")
+_FRONTEND_EXAMPLES: Final = (first_slice.EXAMPLE, "examples/copy_service.hf", "examples/systems/WordCount.hf")
 _PACKET_SOURCE_CORE: Final = "tools/toolchain/packet_source_core.py"
 _PACKET_ENTRY_BRIDGE: Final = "tools/rocq/packet_entry_bridge.v"
 _PACKET_ENTRY_PROOFS: Final = (

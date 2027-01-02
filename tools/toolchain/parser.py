@@ -48,7 +48,11 @@ type Json = bool | int | float | str | list[Json] | dict[str, Json] | None
 
 SOURCES = ("ast.ml", "parser.mly", "lexer.mll", "main.ml")
 SURFACE_FIXTURE = "tools/tests/fixtures/surface.hf"
-QUALIFICATION_EXAMPLES = ("examples/pure.hf", "examples/constants.hf", "examples/expressions.hf", SURFACE_FIXTURE)
+FUNCTIONS_EXAMPLE = "examples/basics/PureFunctions.hf"
+CONSTANTS_EXAMPLE = "examples/basics/Constants.hf"
+EXPRESSIONS_EXAMPLE = "examples/basics/Expressions.hf"
+PURE_EXAMPLES = (FUNCTIONS_EXAMPLE, CONSTANTS_EXAMPLE, EXPRESSIONS_EXAMPLE)
+QUALIFICATION_EXAMPLES = (*PURE_EXAMPLES, SURFACE_FIXTURE)
 SURFACE_ORACLE_INPUTS = ("tools/toolchain/surface.py", "tools/toolchain/surface_syntax.py")
 INPUT_PATHS = (
     *(f"tools/toolchain/parser/{name}" for name in SOURCES),
@@ -1129,9 +1133,9 @@ def qualify(root: Path) -> dict[str, object]:
     passed = _run_pure_fixtures(first)
     surface_passed = surface.qualify(lambda source: parse_source(first, source, surface=True))
     surface_passed.append(_surface_layout_fixture(first))
-    parse_source(first, examples["examples/pure.hf"])
+    parse_source(first, examples[FUNCTIONS_EXAMPLE])
     parse_source(first, examples[SURFACE_FIXTURE], surface=True)
-    for path in ("examples/constants.hf", "examples/expressions.hf"):
+    for path in (CONSTANTS_EXAMPLE, EXPRESSIONS_EXAMPLE):
         parse_source(first, examples[path])
         parse_source(first, examples[path], surface=True)
     if _inputs(root) != first.receipt["inputs"]:
@@ -1151,12 +1155,12 @@ def qualify(root: Path) -> dict[str, object]:
         "status": "passed", "checked_parser": False,
         "build": first.receipt, "regeneration": second.receipt,
         "qualification_inputs": qualification_inputs,
-        "example": {"path": "examples/pure.hf",
-                    "source_sha256": qualification_inputs["examples/pure.hf"]},
-        "constant_example": {"path": "examples/constants.hf",
-                             "source_sha256": qualification_inputs["examples/constants.hf"]},
-        "expression_example": {"path": "examples/expressions.hf",
-                               "source_sha256": qualification_inputs["examples/expressions.hf"]},
+        "example": {"path": FUNCTIONS_EXAMPLE,
+                    "source_sha256": qualification_inputs[FUNCTIONS_EXAMPLE]},
+        "constant_example": {"path": CONSTANTS_EXAMPLE,
+                             "source_sha256": qualification_inputs[CONSTANTS_EXAMPLE]},
+        "expression_example": {"path": EXPRESSIONS_EXAMPLE,
+                               "source_sha256": qualification_inputs[EXPRESSIONS_EXAMPLE]},
         "fixtures": [*passed, "authored-example", "authored-compositional-constants", "authored-extended-expressions"],
         "syntax_entries": {
             "pure": {"schema": 1, "status": "passed"},

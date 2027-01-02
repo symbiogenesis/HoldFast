@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-(* Public obligations of [settings v2](../../../examples/math-packages/settings/v2/Lookup.hf).
+(* Public obligations of [settings v2](../../../examples/library-clients/settings/v2/Lookup.hf).
    A value of this record binds the actual caller to the provider and its public proofs. *)
 Require Export PairSupport.
 From Stdlib Require Import Lists.List Sorting.Permutation Sorting.Sorted Lia.

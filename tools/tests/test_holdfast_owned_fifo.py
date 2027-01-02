@@ -17,7 +17,7 @@ from toolchain.ast import HoldFastError
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-JOBS = ROOT / "examples/fifo_jobs.hf"
+JOBS = ROOT / "examples/memory/FifoJobs.hf"
 
 
 def _proof() -> None:

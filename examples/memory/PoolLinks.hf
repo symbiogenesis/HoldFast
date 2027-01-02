@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// A caller supplies slot identities, live state and loan counts from its [pool](../docs/language/first-release.md#bounded-pool-accounting).
+// A caller supplies slot identities, live state and loan counts from its [pool](../../docs/language/first-release.md#bounded-pool-accounting).
 module Examples.PoolLinks;
 
 public record Link<T>(byte Pool, byte Index, byte Generation);

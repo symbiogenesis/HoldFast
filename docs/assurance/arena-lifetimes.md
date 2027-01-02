@@ -22,7 +22,7 @@ without changing the checkout. Use a fresh output directory and stop on error.
 
 ```sh
 mkdir -p out/arena
-python3 tools/run.py arena-lifetimes examples/arena_lifetimes.hf --plan ../ArenaPlan out/arena/placement.json > out/arena/instance.json
+python3 tools/run.py arena-lifetimes examples/memory/ArenaLifetimes.hf --plan ../ArenaPlan out/arena/placement.json > out/arena/instance.json
 python3 tools/run.py arena-placement out/arena/instance.json out/arena/placement.json
 ```
 
@@ -31,7 +31,7 @@ and the pool capacity to `arenaplan.place`. It pairs offsets with buffer IDs
 in input order. HoldFast checks the proposal and replays the placement proofs
 before writing it. A refusal by the planner leaves feasibility open.
 
-The [example](../../examples/arena_lifetimes.hf) has two scenarios. In the
+The [example](../../examples/memory/ArenaLifetimes.hf) has two scenarios. In the
 first the device releases `b0` at tick 3. In the second a cancellation at
 tick 2 leaves the grant outstanding through tick 4. Both share a single
 layout. The exported interval for `b0` is `[0, 5)`, so scratch `b2` can
@@ -43,8 +43,8 @@ ArenaPlan, omit `--plan`.
 
 ```sh
 mkdir -p out/arena
-python3 tools/run.py arena-lifetimes examples/arena_lifetimes.hf > out/arena/instance.json
-python3 tools/run.py arena-placement out/arena/instance.json examples/arena_placement.json
+python3 tools/run.py arena-lifetimes examples/memory/ArenaLifetimes.hf > out/arena/instance.json
+python3 tools/run.py arena-placement out/arena/instance.json examples/memory/arena-placement.json
 ```
 
 ## Source contract

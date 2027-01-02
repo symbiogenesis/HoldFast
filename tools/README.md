@@ -136,7 +136,7 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../stdlib/core/ranges/Ranges.hf) and an importing client |
 | `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
 | `python tools/run.py holdfast-parser benchmark-word-count [--replay-rocq]` | guest | Measure [bounded word updates](../docs/tooling/elaboration-prototype.md#measuring-bounded-updates), key copies, code, static frame and optional source proof costs |
-| `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/Encoding.hf) |
+| `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/library-clients/encoding/Encoding.hf) |
 | `python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain` | guest | Replay [vector, ring, map and set laws and costs](../docs/tooling/bounded-collections.md) |
 | `python3 tools/run.py test --only holdfast_deque --require-toolchain` | guest | Check [deque](../docs/tooling/bounded-collections.md#double-ended-queue) order, wraparound and access bounds |
 | `python3 tools/run.py test --only holdfast_priority_queue --require-toolchain` | guest | Check [minimum priority](../docs/tooling/bounded-collections.md#priority-queue), payloads, ties and scan bounds |
@@ -342,9 +342,9 @@ at pass boundaries. Accepted cases link and run observations outside sampling.
 ### Finite-state model checking
 
 ```text
-python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle
-python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory
-python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver --replay-rocq
+python tools/run.py holdfast-parser model-check examples/model-checking/ArenaLifecycle.hf ArenaLifecycle
+python tools/run.py holdfast-parser model-check examples/model-checking/CopyHistory.hf CopyHistory
+python tools/run.py holdfast-parser model-check examples/model-checking/CopyHistory.hf CopyHistory --leads-to published=1 firstOutcomes=1 --weak-fair Deliver --replay-rocq
 ```
 
 The third command [checks progress](../docs/tooling/model-checking.md#checking-progress)

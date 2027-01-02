@@ -237,7 +237,7 @@ def require_equivalence(path: Path, baseline: Report, equivalent: Report) -> Non
 
 
 def qualify(root: Path, *, replay: Path | None = None) -> Report:
-    workspace = root / "examples/mutation"
+    workspace = root / "examples/testing/mutation"
     frozen = {name: read_source(workspace / "dispatch" / name) for name in FROZEN}
     if {name: sha256_bytes(item.data) for name, item in frozen.items()} != FROZEN:
         raise ValueError("changed frozen dispatch package inputs")

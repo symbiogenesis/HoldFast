@@ -264,7 +264,7 @@ public Nat Joined(Nat n, Nat m, Nat k) {
 
 
 def _guard_edit_and_lemma_repair() -> None:
-    source = (_ROOT / "examples" / "proof_repair.hf").read_bytes()
+    source = (_ROOT / "examples/proofs/ProofRepair.hf").read_bytes()
     guard = b"if (enabled && Flip(Flip(flag)) == flag)"
     assertion = b"assert Flip(Flip(flag)) == flag;"
     ensure(source.count(guard) == source.count(assertion) == 1, "proof-repair edit sites changed")

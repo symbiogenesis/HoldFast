@@ -11,7 +11,7 @@ from toolchain.hashing import sha256_bytes
 
 def _observed_calls() -> None:
     root = TOOLS.parent
-    model = (root / "examples/copy_history.hf").read_bytes()
+    model = (root / "examples/model-checking/CopyHistory.hf").read_bytes()
     source = (root / copy_service_trial.COPY_SERVICE_EXAMPLE).read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)

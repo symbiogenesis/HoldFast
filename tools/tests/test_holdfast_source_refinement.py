@@ -12,7 +12,7 @@ from toolchain import clause_models, parser, rocq_cache, source_refinement
 from toolchain.cli import holdfast_parser
 
 ROOT = TOOLS.parent
-SAMPLE = ROOT / "examples/refinement.hf"
+SAMPLE = ROOT / "examples/contracts/IntegerRefinement.hf"
 _NAT = b"module M; public Nat F(Nat x) requires x <= 5 ensures x * x != 8 => x;"
 _CLAMP = b"module M; public Nat F(Nat x) requires x <= 5 ensures Nat.SaturatingSub(x, 1) != 0 => x;"
 _SIGNED = b"module M; public i8 F(i8 x, i8 y) requires y != 0i8 => x / y;"

@@ -10,7 +10,7 @@ from toolchain.elaborate import _Elaborator, _SurfaceSyntaxDecoder
 from toolchain.elaborate_quantifiers import universal_instances
 from toolchain.elaborate_types import _NAT, Node, _app, _apps, _Binding, _constant, _term
 
-_EXAMPLE = TOOLS.parent / "examples" / "quantifiers.hf"
+_EXAMPLE = TOOLS.parent / "examples/proofs/Quantifiers.hf"
 _MORE = b"""
 public lemma ApplyPredicate(Fn(Nat) -> Prop ready, Fn(Nat) -> Prop valid, Nat item)
     requires forall (Nat i) when ready(i) => valid(i)

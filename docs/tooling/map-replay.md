@@ -9,7 +9,7 @@ force a caller to rewrite its proof? The [local comparison](../../PLAN.md#q25hz)
 uses the cases and criteria fixed at `4f5eec4f`. Both the HoldFast caller
 and the handwritten Rocq caller need [zero proof edits](#what-the-kernels-check).
 
-- Keep the [roster](../../examples/math-packages/roster/Shifts.hf)
+- Keep the [roster](../../examples/library-clients/roster/Shifts.hf)
   unchanged. Preserve the five public map laws, the universal two-shift
   frame and every boundary observation. The second, held-out schedule
   checks two hours after both fills. The hour before the second shift
@@ -79,7 +79,7 @@ Binders must be in scope in each branch. For `SizePreserved`, the checker
 reads the parameter order and the arguments of `Fill` from the source and
 matches each reference with its binder in the compact signature.
 
-For each of the four [Tuesday guarantees](../../examples/math-packages/roster/Shifts.hf),
+For each of the four [Tuesday guarantees](../../examples/library-clients/roster/Shifts.hf),
 the checker reads the hour and value directly from the source clause and
 compares them with the compact proposition. Both hours 17 and 18 evaluate
 to zero. The [substitution test](../../tools/tests/test_holdfast_finite_maps.py#_translation)

@@ -40,7 +40,7 @@ def _refusals() -> None:
     with temporary_directory() as workspace:
         for package in (Path("core/values"), Path("math/tries")):
             shutil.copytree(ROOT / "stdlib" / package, workspace / package.name)
-        shutil.copytree(ROOT / "examples/math-packages/routing", workspace / "routing")
+        shutil.copytree(ROOT / "examples/library-clients/routing", workspace / "routing")
         lock = workspace / "routing.lock"
         provider = workspace / "tries/Tries.hf"
         client = workspace / "routing/Table.hf"

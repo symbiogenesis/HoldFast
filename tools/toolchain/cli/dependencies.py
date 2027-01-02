@@ -91,7 +91,7 @@ def _workspace_packages(root: Path, paths: list[str], *, configured: bool = Fals
             provider = owners.get(name) if folder in roots else folder
             if provider is not None and (provider, name, pin) in revisions:
                 status, detail = "current", "Repository-local package revision."
-            elif (path, name, pin) == ("examples/interface-packages/review/holdfast-package.toml", "freehold", "v1"):
+            elif (path, name, pin) == ("examples/interfaces/review/holdfast-package.toml", "freehold", "v1"):
                 status, detail = "manual", "Supply the external FreeHold interface export before locking the review client."
             else:
                 status, detail = "error", "Local revision is missing from this workspace."

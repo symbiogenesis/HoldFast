@@ -1159,8 +1159,7 @@ def _inputs(root: Path) -> dict[str, str]:
         "tools/toolchain/menhir_fork.py", "tools/toolchain/solver_ledger.py",
         "tools/toolchain/_isolated_worker.py", "tools/toolchain/hashing.py", "tools/toolchain/atomic.py",
         "tools/toolchain/parser/ast.ml", "tools/toolchain/parser/parser.mly",
-        "tools/toolchain/parser/lexer.mll", "examples/pure.hf",
-        "examples/constants.hf", "examples/expressions.hf")}
+        "tools/toolchain/parser/lexer.mll", *holdfast_parser.PURE_EXAMPLES)}
 
 
 def _toolchain(root: Path, directory: Path, steps: list[dict[str, object]]) -> dict[str, object]:
@@ -1812,7 +1811,7 @@ def qualify(root: Path, *, archive: Path | None = None) -> dict[str, object]:
                 _install_runtime_build(root, candidate)
                 reset_checked_worker()
             examples_verified: dict[str, str] = {}
-            for rel_example in ("examples/pure.hf", "examples/constants.hf", "examples/expressions.hf"):
+            for rel_example in holdfast_parser.PURE_EXAMPLES:
                 example_bytes = holdfast_parser.read_source(root / rel_example)
                 checked_parsed = holdfast_parser.parse_source(checked_build, example_bytes)
                 dev_parsed = holdfast_parser.parse_source(dev_build, example_bytes)

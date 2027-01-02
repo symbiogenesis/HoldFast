@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the frozen [settings table](../../examples/math-packages/settings/lookup.toml) across two sort networks."""
+"""Check the frozen [settings table](../../examples/library-clients/settings/lookup.toml) across two sort networks."""
 
 import re
 import shutil
@@ -25,7 +25,7 @@ def _workspace(directory: str) -> Path:
     workspace = Path(directory) / "packages"
     for package in (Path("core/ranges"), Path("sequences/byte-sequences")):
         shutil.copytree(_ROOT / "stdlib" / package, workspace / package.name)
-    shutil.copytree(_ROOT / "examples/math-packages/settings", workspace / "settings")
+    shutil.copytree(_ROOT / "examples/library-clients/settings", workspace / "settings")
     return workspace
 
 
@@ -105,7 +105,7 @@ def _array(rows: list[list[int]]) -> str:
 
 def _driver() -> str:
     driver = (TOOLS / "tests/fixtures/settings_lookup.c").read_text(encoding="utf-8")
-    cases = tomllib.loads((_ROOT / "examples/math-packages" / _CALLER / "lookup.toml").read_text(encoding="utf-8"))
+    cases = tomllib.loads((_ROOT / "examples/library-clients" / _CALLER / "lookup.toml").read_text(encoding="utf-8"))
     calls = []
     for table in cases["table"]:
         rows, ordered = table["rows"], table["ordered"]

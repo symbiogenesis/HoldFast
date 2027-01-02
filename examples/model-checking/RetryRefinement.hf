@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// [Checking retry behavior](../docs/tooling/model-checking.md#comparing-two-machines).
+// [Checking retry behavior](../../docs/tooling/model-checking.md#comparing-two-machines).
 module Examples.RetryRefinement;
 
 public machine Request

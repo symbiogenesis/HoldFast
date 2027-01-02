@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Measure the [bounded counter](../../examples/word_count_spans.hf) separately from its proof and setup."""
+"""Measure the [bounded counter](../../examples/systems/WordCountSpans.hf) separately from its proof and setup."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -83,7 +83,7 @@ def _measure_native(code: str, driver: bytes) -> dict[str, object]:
 
 
 def measure(root: Path, *, replay: bool = False) -> dict[str, object]:
-    source = read_source(root / "examples/word_count_spans.hf")
+    source = read_source(root / "examples/systems/WordCountSpans.hf")
     driver = read_source(Path(__file__).with_suffix(".c"))
     with parser.cached_build(root) as compiled:
         syntax = parser.parse_source(compiled, source.data, surface=True)

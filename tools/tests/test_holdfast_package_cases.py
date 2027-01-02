@@ -237,8 +237,8 @@ def _copy_service() -> None:
            f"wrong rejection: {refusal}")
 
     with temporary_directory(prefix="holdfast-package-case-") as directory:
-        fixture = "copy_service_cases/overlapping.hf"
-        (directory / fixture).parent.mkdir()
+        fixture = "testing/copy-service/Overlapping.hf"
+        (directory / fixture).parent.mkdir(parents=True)
         shutil.copyfile(MANIFEST.parent / fixture, directory / fixture)
         path = directory / MANIFEST.name
         negative = MANIFEST.read_text(encoding="utf-8").split("[[case]]")[-1]
@@ -298,7 +298,7 @@ def _generation_contract() -> None:
 
 
 def _span_conflicts() -> None:
-    original = (MANIFEST.parent / "copy_service_cases/overlapping.hf").read_bytes()
+    original = (MANIFEST.parent / "testing/copy-service/Overlapping.hf").read_bytes()
     nested = original.replace(b"let src = arena.Slice(0usize, 2usize);",
                               b"let outer = arena.Slice(1usize, 4usize); let src = outer.Slice(1usize, 2usize);")
     symbolic = original.replace(b"BadOverlap()", b"BadOverlap(usize offset)").replace(

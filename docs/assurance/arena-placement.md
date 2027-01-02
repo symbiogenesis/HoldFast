@@ -24,12 +24,12 @@ Use a fresh output directory and stop if any step fails.
 
 ```sh
 mkdir -p out/arena
-python3 tools/run.py arena-lifetimes examples/arena_lifetimes.hf > out/arena/instance.json
-python3 tools/run.py arena-placement out/arena/instance.json examples/arena_placement.json --emit-header out/arena/plan.h
+python3 tools/run.py arena-lifetimes examples/memory/ArenaLifetimes.hf > out/arena/instance.json
+python3 tools/run.py arena-placement out/arena/instance.json examples/memory/arena-placement.json --emit-header out/arena/plan.h
 ```
 
 The [lifetime exporter](arena-lifetimes.md) produces the input. In the
-[example placement](../../examples/arena_placement.json), `b0` and `b2`
+[example placement](../../examples/memory/arena-placement.json), `b0` and `b2`
 both use the first four bytes. Buffer `b0` holds them through tick 4. Buffer `b2` can
 start at tick 5. Starting it one tick earlier would cause an overlap.
 
@@ -132,7 +132,7 @@ updates in the wrapper and machine execution remain outside those proofs.
 Actual lifetime coverage and safe reuse require
 [separate evidence](../extensions/assurance-profiles.md#static-memory-claims-stay-separate).
 
-The [shared cases](../../examples/arena_placement_expanded.json) contain
+The [shared cases](../../tools/tests/fixtures/arena-placement-cases.json) contain
 four accepted and three rejected layouts. They exercise equal offsets in
 different pools, boundary contact with a reservation, and reuse between
 two lifetimes. Each group pairs an `instance` with named placement arrays

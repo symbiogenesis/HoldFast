@@ -16,8 +16,8 @@ def _install() -> None:
         sources = lookup_lesson.sources(root)
         contents = {name: name.encode() for name in (
             starter.LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock", "reference/index.html",
-            "examples/math-packages/settings/v2/Lookup.hf", "stdlib/core/values/Values.hf",
-            "examples/math-packages/settings/unlisted.hf",
+            "examples/library-clients/settings/v2/Lookup.hf", "stdlib/core/values/Values.hf",
+            "examples/library-clients/settings/unlisted.hf",
         )}
         contents.update({name: (root / name).read_bytes() for name in sources})
         closure = packages.resolve(root, "settings", "v1", {})

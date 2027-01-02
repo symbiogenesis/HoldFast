@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+// Functions over mathematical naturals and Booleans.
+module PureFunctions;
+
+/// Computes the cube of a natural number.
+public const Nat Cube(Nat x) => x * x * x;
+
+/// The base for the upper bound in Choose.
+public const Nat Base = 2;
+
+/// Accepts an enabled input when the next cube is at most Cube(Base) + 1.
+public bool Choose(bool flag, Nat x)
+{
+    const Nat limit = Cube(x: Base) + 1;
+    return flag && Cube(x: x + 1) <= limit;
+}

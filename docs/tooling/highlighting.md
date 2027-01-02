@@ -56,7 +56,8 @@ Reports bind grammar/query bytes, both generator modules, shared corpus, recover
 inventory, compiler lexer/grammar and canonical parser build receipt.
 
 The [qualifier](../../tools/toolchain/highlight_qualification.py) exercises the
-authored examples and the versioned [surface corpus](../../tools/toolchain/surface.py).
+`.hf` files throughout [examples](../../examples/README.md) and the versioned
+[surface corpus](../../tools/toolchain/surface.py).
 It independently rechecks the canonical parser's expected results, then checks
 each projected Tree-sitter result against the frozen
 [recovery dispositions](../../tools/editor/recovery.json). The stock query engine

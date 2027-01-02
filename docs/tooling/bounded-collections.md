@@ -7,7 +7,7 @@ to keep a vector, ring FIFO, map or set in caller-supplied storage.
 Use a [deque](#double-ended-queue) to add or take work at either end,
 or a [priority queue](#priority-queue) to take the lowest numbered priority first.
 For 32-bit keys and values, use the [hash map](#hash-map-for-32-bit-keys).
-The [importing client](../../examples/math-packages/containers/Client.hf)
+The [importing client](../../examples/library-clients/containers/Client.hf)
 logs a byte, schedules and dispatches bytes, and reads and saves settings.
 To check its contracts against the locked provider, run these commands from
 the repository root. Use `python3` on Linux or in WSL.
@@ -56,7 +56,7 @@ same ring, head and live count. Start with `head` and `count` at zero.
 | Take | `Bytes.Dequeue(in items, ref head, ref count, ref value)` | `Deque.PopBack(in items, head, ref count, ref value)` |
 
 For example, enqueue jobs 4 and 5 in a three-slot ring. Calling
-[`RetryFirst`](../../examples/math-packages/containers/Jobs.hf#RetryFirst)
+[`RetryFirst`](../../examples/library-clients/containers/Jobs.hf#RetryFirst)
 with job 3 wraps the head from slot 0 to slot 2. The order is now 3, 4, 5.
 Popping the back returns 5 and leaves the head at slot 2. Dequeuing the
 front returns 3 and wraps the head to slot 0, where job 4 is waiting.
@@ -80,7 +80,7 @@ any value, including zero. Smaller priorities run first.
 
 Ties go to the first live slot with the minimum priority. For example,
 enqueue jobs 7, 8 and 9 with priorities 0, 2 and 2. Taking job 7 moves job 9
-to the first slot, so [`NextJob`](../../examples/math-packages/containers/Jobs.hf#NextJob)
+to the first slot, so [`NextJob`](../../examples/library-clients/containers/Jobs.hf#NextJob)
 now reports job 9 ahead of job 8. Repeated pairs occupy separate slots.
 
 Capacity `c` takes `2c` backing bytes. Enqueue writes two bytes in constant
@@ -106,7 +106,7 @@ insertion. It zeroes the tags and count, leaving the entry bytes alone.
 | `HashMap.Remove(ref tags, ref entries, ref count, key, ref prior)` | Copies the removed value to `prior`, decreases the count and repairs the probe sequence. | A miss returns `false` without changing anything. |
 
 All `u32` keys and values work, including zero. The
-[route lookup](../../examples/math-packages/containers/Routes.hf#ReadRoute)
+[route lookup](../../examples/library-clients/containers/Routes.hf#ReadRoute)
 passes the default gateway as the output so that a miss keeps the default.
 With zero slots, all three calls return `false`. Only the map operations
 should change the buffers and count. Removed and cleared entries can
@@ -142,7 +142,7 @@ The tests check results and access bounds independently of elapsed time.
 ## Counting by key
 
 Use `Increment(ref keys, ref values, ref count, key)` for a byte histogram.
-The [client's `CountRead`](../../examples/math-packages/containers/Client.hf)
+The [client's `CountRead`](../../examples/library-clients/containers/Client.hf)
 uses it to count setting reads. The live count tracks distinct settings.
 The associated bytes track their frequencies. The return type is `CountUpdate`.
 
@@ -191,7 +191,7 @@ the old storage.
 
 ## Moving jobs with vacant slots
 
-The [job queue](../../examples/fifo_jobs.hf) stores records with a ticket
+The [job queue](../../examples/memory/FifoJobs.hf) stores records with a ticket
 and a priority. To move a queue with capacity `c`, head `h` and live count
 `n`, split the source at the head and the empty destination after `c - h`
 slots. Pass the four disjoint buffers to `MoveJobs`. Bases and capacities
@@ -239,7 +239,7 @@ or WSL with `python3 tools/run.py test --only holdfast_owned_fifo --require-tool
 
 ## Moving the backing store
 
-The [slot client](../../examples/collection_slots.hf) uses two disjoint
+The [slot client](../../examples/memory/CollectionSlots.hf) uses two disjoint
 `Slots<byte, 256>` buffers. If the span has capacity `c`, initialize the
 first `c` source slots and leave the destination vacant. Move all `c`
 bytes, including inactive entries. Moving just a physical prefix could lose
@@ -318,8 +318,8 @@ govern deployment claims.
 
 ## Counting words in borrowed storage
 
-The [span counter](../../examples/word_count_spans.hf) implements the
-[mathematical example](../../examples/word_count.hf) with two entries
+The [span counter](../../examples/systems/WordCountSpans.hf) implements the
+[mathematical example](../../examples/systems/WordCount.hf) with two entries
 and a caller-owned, three-byte key buffer. Start with zeroed metadata
 and supply a disjoint span of validated UTF-8 for each call. Reuse the
 input as soon as the call returns. Only a new word needs key storage.

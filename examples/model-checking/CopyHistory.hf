@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// [Two requests and their observable prefixes](../docs/tooling/model-checking.md#checking-every-event).
+// [Two requests and their observable prefixes](../../docs/tooling/model-checking.md#checking-every-event).
 module Examples.CopyHistory;
 
 public machine CopyHistory
@@ -61,7 +61,7 @@ public machine CopyHistory
     }
 }
 
-// [C11 observer](../tools/tests/fixtures/copy_history.c) at the serialized call boundary.
+// [C11 observer](../../tools/tests/fixtures/copy_history.c) at the serialized call boundary.
 public machine CopyCalls
     always Published: (produced < 1u8 || first == 41u8) && (produced < 2u8 || second == 42u8)
     always Delivered: consumed == old(consumed) || (request == consumed && value == 40u8 + request && length == 1u8)

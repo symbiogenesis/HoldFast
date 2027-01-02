@@ -282,10 +282,10 @@ elaboration, ownership checks, effect checking or proof evidence.
 
 Export one function from a checked pure module as a default ECMAScript module
 function. For example, build the playground's `Changed` comparison, then
-import the resulting file in an ES module. [Example source](../../examples/expressions.hf)
+import the resulting file in an ES module. [Example source](../../examples/basics/Expressions.hf)
 
 ```console
-python tools/run.py holdfast-parser emit-web examples/expressions.hf Changed --output changed.mjs
+python tools/run.py holdfast-parser emit-web examples/basics/Expressions.hf Changed --output changed.mjs
 ```
 
 ```js
@@ -375,18 +375,18 @@ Install the [native tools](../../tools/README.md#native-tooling) and run
 these commands from the repository root. Use `python3` on Linux or in WSL.
 
 ```console
-python tools/run.py holdfast check examples/pure.hf
-python tools/run.py holdfast emit examples/pure.hf
-python tools/run.py holdfast eval examples/pure.hf "Choose(true, 1)"
-python tools/run.py holdfast eval examples/expressions.hf "Groups(17, 5)"
+python tools/run.py holdfast check examples/basics/PureFunctions.hf
+python tools/run.py holdfast emit examples/basics/PureFunctions.hf
+python tools/run.py holdfast eval examples/basics/PureFunctions.hf "Choose(true, 1)"
+python tools/run.py holdfast eval examples/basics/Expressions.hf "Groups(17, 5)"
 ```
 
 The second command prints the Gallina definitions. To save them, add
 `--output out/Pure.v` after creating the `out` directory.
-The [example](../../examples/pure.hf) defines a cube and a Boolean selection.
+The [example](../../examples/basics/PureFunctions.hf) defines a cube and a Boolean guard.
 `Choose(true, 1)` evaluates to `true` and `Choose(true, 2)` to `false`. The
-emitted `HoldFast_Oracle` module contains `f_Cube`, `c_Base` and `f_Choose`. The
-[expression example](../../examples/expressions.hf) adds Boolean
+emitted `HoldFast_PureFunctions` module contains `f_Cube`, `c_Base` and `f_Choose`. The
+[expression example](../../examples/basics/Expressions.hf) adds Boolean
 logic, comparisons and checked natural arithmetic.
 
 The last two commands print `true` and `3`. Quote the expression to pass it
@@ -426,11 +426,11 @@ Create the destination directory and run these commands to record, render or
 qualify a pure compiler trace.
 
 ```console
-python tools/run.py holdfast trace examples/pure.hf --output out/pure-trace.json
-python tools/run.py holdfast trace-validate out/pure-trace.json --source examples/pure.hf
-python tools/run.py holdfast trace-render out/pure-trace.json --source examples/pure.hf --output out/pure-timeline.html
-python tools/run.py holdfast trace-benchmark examples/pure.hf --output out/pure-trace-comparison.json
-python tools/run.py holdfast trace-benchmark-validate out/pure-trace-comparison.json --source examples/pure.hf
+python tools/run.py holdfast trace examples/basics/PureFunctions.hf --output out/pure-trace.json
+python tools/run.py holdfast trace-validate out/pure-trace.json --source examples/basics/PureFunctions.hf
+python tools/run.py holdfast trace-render out/pure-trace.json --source examples/basics/PureFunctions.hf --output out/pure-timeline.html
+python tools/run.py holdfast trace-benchmark examples/basics/PureFunctions.hf --output out/pure-trace-comparison.json
+python tools/run.py holdfast trace-benchmark-validate out/pure-trace-comparison.json --source examples/basics/PureFunctions.hf
 python tools/run.py holdfast trace-qualify-viewer --trace-processor /path/to/trace_processor_shell --output out/trace-viewer.json
 python tools/run.py holdfast trace-viewer-validate out/trace-viewer.json --trace-processor /path/to/trace_processor_shell
 ```

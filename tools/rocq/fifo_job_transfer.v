@@ -5,7 +5,7 @@ Require Import owned_fifo fifo_jobs.
 Import OwnedFifo HoldFast_FifoJobs ListNotations.
 
 (* Instantiate [generic relocation](owned_fifo.v) with the generated
-   [Job transfer](../../examples/fifo_jobs.hf). An occurrence identity
+   [Job transfer](../../examples/memory/FifoJobs.hf). An occurrence identity
    is separate from its record. Even identical tickets may be queued. *)
 Module FifoJobTransfer.
 Local Abbreviation job := holdfast_d0_Job.

@@ -37,7 +37,7 @@ def _refusals() -> None:
     with temporary_directory() as directory:
         workspace = directory / "packages"
         shutil.copytree(ROOT / "stdlib/core/ranges", workspace / "ranges")
-        shutil.copytree(ROOT / "examples/math-packages/slices", workspace / "slices")
+        shutil.copytree(ROOT / "examples/library-clients/slices", workspace / "slices")
         lock = directory / "slices.lock"
         provider = workspace / "ranges/Ranges.hf"
         client = workspace / "slices/Slices.hf"

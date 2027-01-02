@@ -8,7 +8,7 @@ queue backed by a caller's byte span, see [bounded collections](../../../docs/to
 Start with `New<T>()`. Both `Enqueue` and `EnqueueAll` return a new queue.
 A call to `Dequeue` on the old version still sees its old contents.
 The result distinguishes `Vacant` from `Taken(item, rest)`, so the element
-type needs no sentinel. The [worklist](../../../examples/math-packages/worklist/Worklist.hf)
+type needs no sentinel. The [worklist](../../../examples/library-clients/worklist/Worklist.hf)
 uses both outcomes when assigning a task and scheduling a retry.
 
 ## Order and costs

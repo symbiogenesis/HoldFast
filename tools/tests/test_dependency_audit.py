@@ -146,7 +146,7 @@ def _workspace_inventory() -> None:
         package("mutation", "dispatch")
         package("math", "schedule", 'dispatch = "v1"')
         package("other", "schedule", 'dispatch = "v1"')
-        package("examples/interface-packages", "review", 'freehold = "v1"')
+        package("examples/interfaces", "review", 'freehold = "v1"')
         package("other", "review", 'freehold = "v1"')
         rows = dependencies._workspace_packages(root, paths)
         ensure([row.status for row in rows] == ["current", "error", "manual", "error"],

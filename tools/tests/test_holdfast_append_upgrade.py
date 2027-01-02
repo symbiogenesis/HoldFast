@@ -18,7 +18,7 @@ from toolchain.parser import Json
 
 _MODEL = TOOLS / "tests/fixtures/append_upgrade.hf"
 _TRANSPORT = TOOLS / "tests/fixtures/append_transport.hf"
-_REQUEST = TOOLS.parent / "examples/retry_refinement.hf"
+_REQUEST = TOOLS.parent / "examples/model-checking/RetryRefinement.hf"
 _POLL = ("RefuseMigration", "ReplayMigration", "StaleWorker", "OldPeer", "Incompatible", "Full",
          "RetryExpired", "WrongContent")
 _MAPPING = model_refinement.Projection(

@@ -92,7 +92,7 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/generated/dialect-table.json",
     "examples/first_slice.hf",
     "examples/copy_service.hf",
-    "examples/word_count.hf",
+    "examples/systems/WordCount.hf",
     "tools/tests/fixtures/q25bb-copy-client.h",
     "tools/tests/fixtures/q25bb-copy-client.c",
     "tools/opam/menhir.lock",
@@ -1318,7 +1318,7 @@ def _frontend_coverage_binding() -> None:
             "packet_contract.v", "packet_auxiliary.v", "packet_laws.v", "packet_resources.v",
             "packet_entry_exclusion.v", "packet_entry_bridge.v", "packet_guarded_resources.v", "packet_result_storage.v",
         )
-        examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
+        examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/systems/WordCount.hf")
         sources = (frontend, source_core, *examples, "tools/cheriasm-pin.json", dialect.TABLE_PATH)
         shutil.copytree(TOOLS / "cheriasm", root / "tools/cheriasm", ignore=shutil.ignore_patterns("__pycache__"))
         for relative in sources:

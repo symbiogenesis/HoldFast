@@ -1,5 +1,5 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
-(* Replay the actual [node operations](../../examples/pool_links.hf) against
+(* Replay the actual [node operations](../../examples/memory/PoolLinks.hf) against
    the [allocator](../rocq/bounded_pool.v) and [replacement law](../rocq/pool_lifetime.v). *)
 From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
 Require Import bounded_pool pool_links pool_lifetime PoolSource PoolWords.

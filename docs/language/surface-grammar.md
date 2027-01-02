@@ -127,7 +127,7 @@ Declare each `state` with a type and initializer. A `transition` has a name, an
 empty parameter list, an optional parenthesized `when` guard, and a block of
 `next` assignments. The arena example models cancellation with a live grant,
 quiescence, release before reissue, and a late completion across two generations.
-[Arena lifecycle source](../../examples/arena_lifecycle.hf) ·
+[Arena lifecycle source](../../examples/model-checking/ArenaLifecycle.hf) ·
 [State and transition semantics](reference.md#finite-state-model-checking)
 
 ### Composable type and resource syntax
@@ -973,7 +973,7 @@ An unguarded statement or expression arm can share a body across patterns
 separated by `or`. For constructors with the same argument patterns,
 `{Throttled, Unavailable}(seconds)` means
 `Throttled(seconds) or Unavailable(seconds)`.
-The [retry example](../../examples/grouped_matchers.hf) reads the delay from
+The [retry example](../../examples/basics/GroupedMatchers.hf) reads the delay from
 whichever response arrived. Each group contains at least two constructor
 paths, allows a trailing comma and accepts the usual positional or
 [labeled arguments](#concise-authoring-syntax). Omit parentheses for

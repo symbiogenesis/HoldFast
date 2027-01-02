@@ -12,7 +12,7 @@ from toolchain import arena_lifetimes as contracts
 from toolchain.commands import BY_NAME
 from toolchain.hashing import sha256_bytes
 
-_EXAMPLE = TOOLS.parent / "examples" / "arena_lifetimes.hf"
+_EXAMPLE = TOOLS.parent / "examples/memory/ArenaLifetimes.hf"
 
 
 def _traces() -> None:

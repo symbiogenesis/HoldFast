@@ -33,7 +33,7 @@ def _paths() -> None:
 def _refusals() -> None:
     with temporary_directory() as workspace:
         shutil.copytree(ROOT / "stdlib/math/matrices", workspace / "matrices")
-        shutil.copytree(ROOT / "examples/math-packages/connections", workspace / "connections")
+        shutil.copytree(ROOT / "examples/library-clients/connections", workspace / "connections")
         lock = workspace / "connections.lock"
         provider = workspace / "matrices/Matrices.hf"
         client = workspace / "connections/Connections.hf"

@@ -76,13 +76,13 @@ python tools/run.py doctor
 Follow the [native setup guide](tools/README.md#native-tooling) for the
 missing prerequisites, including the pinned uv release. Build the
 [parser](docs/tooling/parser.md#rocq-support-prerequisite), then run the
-same [packing functions](examples/expressions.hf) as in the browser.
+same [packing functions](examples/basics/Expressions.hf) as in the browser.
 
 ```text
 python tools/run.py holdfast-parser support
-python tools/run.py holdfast check examples/expressions.hf
-python tools/run.py holdfast eval examples/expressions.hf "Groups(17, 5)"
-python tools/run.py holdfast eval examples/expressions.hf "Leftover(17, 5)"
+python tools/run.py holdfast check examples/basics/Expressions.hf
+python tools/run.py holdfast eval examples/basics/Expressions.hf "Groups(17, 5)"
+python tools/run.py holdfast eval examples/basics/Expressions.hf "Leftover(17, 5)"
 ```
 
 Expect `3` and `2`. To repeat the repair exercise, save the Division example
@@ -94,12 +94,12 @@ to locate the unsafe division. Restore the guard, then run
 ### Check a program or verify a proof
 
 Use `check` for the [pure subset](docs/tooling/pure-prototype.md) and
-`eval` for one closed expression. Translate the [constants example](examples/constants.hf)
+`eval` for one closed expression. Translate the [constants example](examples/basics/Constants.hf)
 to Gallina, the language of the [Rocq proof assistant](https://rocq-prover.org/).
 
 ```text
-python tools/run.py holdfast check examples/constants.hf
-python tools/run.py holdfast emit examples/constants.hf
+python tools/run.py holdfast check examples/basics/Constants.hf
+python tools/run.py holdfast emit examples/basics/Constants.hf
 ```
 
 Look for `c_StaticResult` in the output. The compiler squares `Gain` (4)
@@ -122,8 +122,8 @@ Pass any of these files to `holdfast verify` to check another proof.
 | To prove | Source |
 | --- | --- |
 | Splitting a triangular sum at any point gives two smaller sums and a rectangle | [Induction on the sum of two arguments](stdlib/math/arithmetic/TriangularNumbers.hf) |
-| Counting a partial row and all remaining full rows agrees with multiplication and addition | [Induction on two counters](examples/row_walk.hf) |
-| Two items cost at most twice the price limit, given a bound on every valid item | [Guarded universal claims](examples/quantifiers.hf) |
+| Counting a partial row and all remaining full rows agrees with multiplication and addition | [Induction on two counters](examples/proofs/RowWalk.hf) |
+| Two items cost at most twice the price limit, given a bound on every valid item | [Guarded universal claims](examples/proofs/Quantifiers.hf) |
 | Reducing a rolling checksum at each step preserves the final remainder | [Modular arithmetic](stdlib/math/arithmetic/NumberTheory.hf) |
 
 For an example of reusing a proof across packages, see how the
@@ -149,7 +149,7 @@ The [mathematical packages](stdlib/README.md#mathematical-models-and-proofs)
 let you prove [FIFO order and work bounds](stdlib/math/queues/README.md),
 [longest-prefix routing](stdlib/math/tries/README.md) and
 [matrix transformations](stdlib/math/matrices/README.md).
-Packages use explicit imports. For example, the [encoding client](examples/math-packages/encoding/Encoding.hf)
+Packages use explicit imports. For example, the [encoding client](examples/library-clients/encoding/Encoding.hf)
 uses `Core.Values` to chain two checked additions and preserve the first error.
 
 From the repository root, lock that client with its library dependencies
@@ -172,7 +172,7 @@ python tools/run.py holdfast verify
 python tools/run.py holdfast test --mutation
 ```
 
-The [sender](examples/testing/Dispatch.hf) promises to stay silent offline.
+The [sender](examples/testing/dispatch/Dispatch.hf) promises to stay silent offline.
 The proof catches a change that sends while offline. A unit test catches
 a different mistake, sending while online before the queue is ready.
 A property checks all four combinations and a linked client checks
@@ -186,7 +186,7 @@ in CI.
 
 ## Plan scratch memory
 
-The [scheduling example](examples/arena_lifetimes.hf) covers a transfer that
+The [scheduling example](examples/memory/ArenaLifetimes.hf) covers a transfer that
 can finish late after cancellation. [Export its lifetimes](docs/assurance/arena-lifetimes.md)
 to [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan), then
 [check the offsets](docs/assurance/arena-placement.md) and generate a
@@ -256,7 +256,7 @@ separate comparison with a native application.
 
 ## Learn more
 
-- [Source examples](examples/) and [language reference](docs/language/reference.md)
+- [Source examples](examples/README.md) and [language reference](docs/language/reference.md)
 - [Borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
   [graded types](https://symbiogenesis.github.io/HoldFast/graded-types/),
   [dependent types](https://symbiogenesis.github.io/HoldFast/dependent-types/),

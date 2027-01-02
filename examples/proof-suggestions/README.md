@@ -5,11 +5,11 @@ try the following in Linux or WSL.
 
 ```console
 python3 tools/run.py holdfast-parser lock-package . slices v1 --output slices.lock
-python3 tools/run.py holdfast-parser suggest-proof . slices.lock examples/math-packages/slices/Slices.hf --line 17 --human
+python3 tools/run.py holdfast-parser suggest-proof . slices.lock examples/library-clients/slices/Slices.hf --line 17 --human
 ```
 
 The second command temporarily reopens the justification on line 17 of
-[`SliceIndex`](../math-packages/slices/Slices.hf) in memory. Use
+[`SliceIndex`](../library-clients/slices/Slices.hf) in memory. Use
 `--column N` if multiple justification expressions start on the same
 line. Lines and character columns start at one.
 
@@ -60,7 +60,7 @@ arrays of `requires` and `ensures` expressions without clause keywords. The
 host checks the lock and supplies only the public interface. Omit the source
 of the previous justification and all provider bodies.
 
-In [`SliceIndex`](../math-packages/slices/Slices.hf), the missing step
+In [`SliceIndex`](../library-clients/slices/Slices.hf), the missing step
 is `start + offset < limit`. The probe displays it as
 `Eq(bool, <(+(start, offset), limit), true)`. The conclusion of
 [`OffsetBound`](../../stdlib/core/ranges/Ranges.hf) matches. The script

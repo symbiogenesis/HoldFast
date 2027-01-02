@@ -36,7 +36,7 @@ def _replay() -> None:
 def _refusals() -> None:
     chunks = (ROOT / "stdlib/math/chains/Chains.hf").read_bytes()
     queues = (ROOT / "stdlib/math/queues/Queues.hf").read_bytes()
-    caller = (ROOT / "examples/math-packages/worklist/Worklist.hf").read_bytes()
+    caller = (ROOT / "examples/library-clients/worklist/Worklist.hf").read_bytes()
     with parser.cached_build(ROOT) as compiled:
         for sources, old, new, reason in (
             ((chunks, queues), b"Chains.Length(items)", b"0", "justification"),

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-module Refinement;
+module IntegerRefinement;
 
 /// The final slot has no successor in a byte-sized table.
 public u8 Successor(u8 slot)
