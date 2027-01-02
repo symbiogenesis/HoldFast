@@ -317,6 +317,7 @@ export class MathParser {
     this.index = 0;
     this.genericTypeBinders = [];
     this.declarations = [];
+    this.missingDelimiter = null;
     this.genericProbeDepth = 0;
     this.genericProbeTokens = 0;
   }
@@ -693,13 +694,30 @@ export class MathParser {
     this.expect("symbol", ";");
   }
 
-  skipBalancedBraces() {
-    this.expect("symbol", "{");
-    let depth = 1;
-    while (depth > 0 && this.current.kind !== "eof") {
-      if (this.current.text === "{") depth += 1;
-      else if (this.current.text === "}") depth -= 1;
-      this.advance();
+  declarationBodyEnd() {
+    if (this.match("symbol", "}")) return true;
+    if (this.current.kind !== "eof") return false;
+    // Keep the partial declaration for highlighting. Refuse the module after collecting it.
+    this.missingDelimiter ??= "}";
+    return true;
+  }
+
+  skipBalancedGroup(open) {
+    const pairs = { "(": ")", "[": "]", "{": "}" };
+    this.expect("symbol", open);
+    const expected = [pairs[open]];
+    while (expected.length) {
+      const { kind, text } = this.current;
+      if (kind === "eof" && open === "{") {
+        this.missingDelimiter = expected.at(-1);
+        return;
+      }
+      if (kind === "eof" || (kind === "symbol" && [")", "]", "}"].includes(text))) {
+        this.expect("symbol", expected.pop());
+      } else {
+        if (kind === "symbol" && Object.hasOwn(pairs, text)) expected.push(pairs[text]);
+        this.advance();
+      }
     }
   }
 
@@ -805,7 +823,7 @@ export class MathParser {
         }
         const properties = [];
         if (this.match("symbol", "{")) {
-          while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
+          while (!this.declarationBodyEnd()) {
             if (["public", "private", "internal"].includes(this.current.text)) {
               this.advance();
             }
@@ -845,7 +863,7 @@ export class MathParser {
         const generics = this.parseGenericParameters();
         this.expect("symbol", "{");
         const cases = [];
-        while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
+        while (!this.declarationBodyEnd()) {
           const caseName = this.expectName("union case");
           if (!/^[A-Z]/.test(caseName.text)) {
             throw new HoldFastError("syntax", caseName.site.line, caseName.site.column, "constructor declaration requires an uppercase initial");
@@ -887,7 +905,7 @@ export class MathParser {
           site = nameTok.site;
           genericsAfter = this.parseGenericParameters();
         }
-        this.skipBalancedBraces();
+        this.skipBalancedGroup("{");
         declarations.push({
           kind: kw.text,
           visibility,
@@ -966,13 +984,14 @@ export class MathParser {
         site: nameTok.site,
       });
     }
+    if (this.missingDelimiter) this.expect("symbol", this.missingDelimiter);
     return declarations;
   }
 
   parseBlock() {
     const site = this.expect("symbol", "{").site;
     const statements = [];
-    while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
+    while (!this.declarationBodyEnd()) {
       statements.push(this.parseStatement());
     }
     return { kind: "block", statements, site };
@@ -1009,7 +1028,7 @@ export class MathParser {
       this.expect("symbol", ")");
       this.expect("symbol", "{");
       const arms = [];
-      while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
+      while (!this.declarationBodyEnd()) {
         const pattern = this.parseArmPattern(arms);
         this.expect("symbol", "=>");
         const armBody = this.current.text === "{" ? this.parseBlock() : { kind: "expr_body", expr: this.parseExpression(), site: this.current.site };
@@ -1077,16 +1096,11 @@ export class MathParser {
       return { kind: "while_stmt", condition, invariants, decreases, body, site: tok.site };
     }
     if (this.match("word", "open")) {
-      if (this.match("symbol", "(")) {
-        while (this.current.kind !== "eof" && !this.match("symbol", ")")) {
-          this.advance();
-        }
-      }
-      if (this.match("word", "lifts")) {
-        while (this.current.kind !== "eof" && this.current.text !== "{") {
-          this.advance();
-        }
-      }
+      this.skipBalancedGroup("(");
+      this.expect("word", "lifts");
+      do {
+        this.expectName("invariant name");
+      } while (this.match("symbol", ",") && this.current.text !== "{");
       const body = this.parseBlock();
       return { kind: "open_stmt", body, site: tok.site };
     }
@@ -1522,13 +1536,14 @@ export class MathParser {
       this.expect("symbol", ")");
       this.expect("symbol", "{");
       const arms = [];
-      while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
+      while (this.current.kind !== "eof" && this.current.text !== "}") {
         const pattern = this.parseArmPattern(arms);
         this.expect("symbol", "=>");
         const expr = this.parseExpression();
         this.match("symbol", ",");
         arms.push({ pattern, expr });
       }
+      this.expect("symbol", "}");
       return { kind: "match_expr", scrutinee, arms, site: tok.site };
     }
     if (this.match("symbol", "(")) {
