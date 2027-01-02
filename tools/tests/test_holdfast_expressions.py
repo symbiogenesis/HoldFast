@@ -203,9 +203,9 @@ def _console_cli() -> None:
     ensure(status == 1 and not out and "source changed" in err, "stale result reached stdout")
     with temporary_directory() as root:
         source = root / "my program.hf"
-        source.write_bytes((TOOLS.parent / "stdlib/math/arithmetic/Arithmetic.hf").read_bytes())
+        source.write_bytes(b"module Sample;\npublic lemma Identity(Nat n) ensures n == n proof {}\n")
         status, out, err = invoke("check", str(source))
-        ensure(status == 1 and not out and ":5:8: unsupported: 'lemma' introduces a mathematical declaration" in err
+        ensure(status == 1 and not out and ":2:8: unsupported: 'lemma' introduces a mathematical declaration" in err
                and f"holdfast verify '{source.as_posix()}'" in err, err)
         bad = (examples / "expressions.hf").read_bytes().replace(b"if (size != 0)", b"if (count != 0)", 1)
         source.write_bytes(bad)
