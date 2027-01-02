@@ -1259,7 +1259,10 @@ The [driver](../../tools/toolchain/word_benchmark.c) prepares 1,024
 independent tables before starting the clock. It rotates among insertion,
 a hit in a full table and a refused insertion. Each case has one warmup
 and seven measured batches. The clock covers the call loop and result
-stores. The driver checks every outcome, table and key buffer afterward.
+stores. Every timed batch must have a positive duration. After each batch
+the driver checks every outcome, table and buffer. It also checks that
+the shared key and input spans retain their bounds, cursors, tags and
+permissions.
 
 The [report](../../tools/toolchain/word_benchmark.py) counts key bytes
 copied in a separate instrumented run. It records capacities, table and

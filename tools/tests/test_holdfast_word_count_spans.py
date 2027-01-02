@@ -4,6 +4,7 @@
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -130,8 +131,31 @@ def _check_benchmark() -> None:
     for name, copies in (("insert", 1024), ("hit_at_capacity", 0), ("refuse_at_capacity", 0)):
         ensure(cases[name]["copied_bytes_per_batch"] == [copies] * 7 and len(cases[name]["batch_ns"]) == 7,
                f"wrong copy count or warmup retained for {name}")
+    call = "return CountWord(arena, table, keys, word);"
+    for build, guard, fault in (("plain", "ifndef", "word->perm_write = 1;"), ("counted", "ifdef", "keys->base = 1;")):
+        wrapper = word_benchmark._COUNTER_WRAPPER.replace(call, f"""
+    int result = CountWord(arena, table, keys, word);
+#{guard} TRACK_STORES
+    static unsigned calls;
+    if (++calls == 1024) {fault}
+#endif
+    return result;""")
+        with patch.object(word_benchmark, "_COUNTER_WRAPPER", wrapper), raises(ValueError) as rejected:
+            word_benchmark.measure(_ROOT)
+        ensure(str(rejected.exception).startswith(f"./{build} exited 5:"), str(rejected.exception))
+
+
+def _benchmark_samples() -> None:
+    order = (1, 2, 0, 2, 0, 1, 0, 1, 2) * 2 + (1, 2, 0)
+    rows = "1024 7 56 40\n" + "".join(f"{scenario} 1\n" for scenario in order)
+    word_benchmark._parse_samples(rows)
+    zero = rows.replace("1 1\n", "1 0\n", 1)
     with raises(ValueError):
-        word_benchmark._parse_samples("1024 7 56 40\n" + "0 0\n" * 21)
+        word_benchmark._parse_samples(zero)
+    _, counts = word_benchmark._parse_samples(zero, stores=True)
+    ensure(counts["hit_at_capacity"][0] == 0, "zero-copy hit lost")
+    with raises(ValueError):
+        word_benchmark._parse_samples("1024 7 56 40\n" + "0 1\n" * 21)
     with raises(ValueError):
         word_benchmark._parse_samples("1024 7 56 40\n1 1\n")
 
@@ -140,5 +164,6 @@ def cases() -> list[Case]:
     return [
         Case("mathematical word-count and represented descriptor proofs, alias refusal", _verify_counter_proofs, lane="toolchain"),
         Case("word-count paths, full keys, scratch reuse, overflow and three mutants", _check_native_updates, lane="toolchain"),
+        Case("refuse incomplete, reordered or zero-duration word timings", _benchmark_samples),
         Case("separate word update timing and key-store counts", _check_benchmark, lane="toolchain"),
     ]

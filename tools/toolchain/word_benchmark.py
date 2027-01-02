@@ -28,7 +28,7 @@ int count_word(unsigned char *arena, struct holdfast_WordTable *table,
 """
 
 
-def _parse_samples(output: str) -> tuple[dict[str, int], dict[str, list[int]]]:
+def _parse_samples(output: str, *, stores: bool = False) -> tuple[dict[str, int], dict[str, list[int]]]:
     header, *rows = output.splitlines()
     calls_per_batch, samples_per_case, table_bytes, span_bytes = map(int, header.split())
     if (
@@ -38,10 +38,11 @@ def _parse_samples(output: str) -> tuple[dict[str, int], dict[str, list[int]]]:
     ):
         raise ValueError("incomplete word benchmark")
     measurements: dict[str, list[int]] = {name: [] for name in _SCENARIOS}
+    minimum = 0 if stores else 1
     for index, row in enumerate(rows):
         scenario_index, measurement = map(int, row.split())
         round_index, case_offset = divmod(index, len(_SCENARIOS))
-        if scenario_index != (round_index + 1 + case_offset) % len(_SCENARIOS) or measurement < 0:
+        if scenario_index != (round_index + 1 + case_offset) % len(_SCENARIOS) or measurement < minimum:
             raise ValueError("invalid word benchmark sample")
         measurements[_SCENARIOS[scenario_index]].append(measurement)
     return {"calls_per_batch": calls_per_batch, "table_bytes": table_bytes, "span_bytes": span_bytes}, measurements
@@ -65,7 +66,7 @@ def _measure_native(code: str, driver: bytes) -> dict[str, object]:
                           encoding="utf-8")
         (directory / "counter.c").write_text("unsigned long copied;\n" + _COUNTER_WRAPPER, encoding="utf-8")
         run_native(directory, "cc", *_COMPILER_FLAGS, "-DTRACK_STORES", "counter.c", "driver.c", "-o", "counted")
-        counted_layout, stores = _parse_samples(run_native(directory, "./counted"))
+        counted_layout, stores = _parse_samples(run_native(directory, "./counted"), stores=True)
         if counted_layout != layout or any(
             value != (layout["calls_per_batch"] if name == "insert" else 0)
             for name, counts in stores.items() for value in counts
