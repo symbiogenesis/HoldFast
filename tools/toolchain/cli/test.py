@@ -139,6 +139,8 @@ _HEAVY_RE = re.compile(
 )
 _CASE_RE = re.compile(r"\bCase\(")
 _SHARED_FINAL_CHECK_RE = re.compile(r"\bfinal_check\s*=")
+_EDITOR_RE = re.compile(r"\b(?:lsp|lsp_wire|bsp|DiagnosticSession|PlaygroundServer)\b|holdfast_(?:lsp|bsp)")
+_LONG_REPLAY_RE = re.compile(r"\b(?:qualify_release_closure|service\.verify_projection)\(")
 
 
 def _module_source(name: str) -> str:
@@ -447,7 +449,8 @@ def run(only: ModuleFilter = None, slow: bool = False, jobs: int | None = None,
         return reporter
     probe_start = time.monotonic()
     primary_root = _primary_checkout(baseline_root) if names else None
-    worker_budget = _worker_budget(jobs, time.monotonic() - probe_start if primary_root is not None else 0.0)
+    editor_budget = _worker_budget(jobs, time.monotonic() - probe_start if primary_root is not None else 0.0)
+    worker_budget = _worker_budget(jobs, 0.0)
     canaries = None
     if canary and baseline_root is not None:
         try:
@@ -534,14 +537,28 @@ def run(only: ModuleFilter = None, slow: bool = False, jobs: int | None = None,
             _load_timing_hints(timing_hints_path) or _load_timing_hints(primary_hints_path)
             if shard is None else {}
         )
+        if not timing_hints and isinstance(only, tuple) and len(only) > 1:
+            # A complete local run may have useful costs even when the native lane was optional.
+            timing_hints = _load_timing_hints(_timing_hints_path(
+                TESTS.parents[1], slow=slow, require_toolchain=False,
+            ))
         grouped: dict[str, list[ModuleReport]] = {name: [] for name in run_names}
         if run_names:
             if shard is None:
                 sources = hashing.probe_many(run_names, _module_source)
-            work_entries: list[tuple[int, int, str, Shard | None]] = []
-            for module_index, name in enumerate(run_names):
+            batches: dict[int, list[tuple[int, str, Shard | None]]] = {}
+            cold_replays: set[str] = set()
+            for name in run_names:
                 raw = sources[name]
+                # Protect timed editor requests without serializing unrelated Git and proof fixtures.
+                limit = worker_budget
+                if editor_budget < worker_budget and (not raw or _EDITOR_RE.search(raw) or _EDITOR_RE.search(name)):
+                    limit = editor_budget
+                work_entries = batches.setdefault(limit, [])
                 hint_seconds = timing_hints.get(name)
+                # Source size underestimates repeated service proofs and cold release builds.
+                if LANE == "guest" and hint_seconds is None and _LONG_REPLAY_RE.search(raw):
+                    cold_replays.add(name)
                 heavy = hint_seconds is None and _HEAVY_RE.search(raw) is not None
                 if hint_seconds is not None:
                     weight = max(1, round(hint_seconds * 1000))
@@ -550,27 +567,22 @@ def run(only: ModuleFilter = None, slow: bool = False, jobs: int | None = None,
                 else:
                     weight = len(raw) * (6 if heavy else 1)
                 fanout = (
-                    _fanout_count(raw, len(run_names), worker_budget, heavy=heavy, hint_seconds=hint_seconds)
+                    _fanout_count(raw, len(run_names), limit, heavy=heavy, hint_seconds=hint_seconds)
                     if shard is None and not canary else 1
                 )
                 if fanout > 1:
                     per_slice = max(1, weight // fanout)
                     work_entries.extend(
-                        (per_slice, module_index, name, Shard(slice_index, fanout))
+                        (per_slice, name, Shard(slice_index, fanout))
                         for slice_index in range(1, fanout + 1)
                     )
                 else:
-                    work_entries.append((weight, module_index, name, None))
+                    work_entries.append((weight, name, None))
             sources.clear()
-            scheduled_order = sorted(
-                range(len(work_entries)),
-                key=lambda index: (-work_entries[index][0], work_entries[index][1]),
-            )
-            scheduled_items = [(work_entries[index][2], work_entries[index][3]) for index in scheduled_order]
-            workers = min(worker_budget, len(scheduled_items))
             if progress is not None:
+                counts = " then ".join(str(min(limit, len(entries))) for limit, entries in sorted(batches.items()))
                 progress(f"Running {len(run_names)} of {len(names)} test module(s) "
-                         f"with {workers} worker(s) ({len(cached_hits)} cached).")
+                         f"with {counts} worker(s) ({len(cached_hits)} cached).")
             previous_workers = os.environ.get(hashing.TEST_WORKERS_ENV)
             previous_digest_cache = os.environ.get(hashing.DIGEST_CACHE_ENV)
             digest_cache_path = (
@@ -581,22 +593,28 @@ def run(only: ModuleFilter = None, slow: bool = False, jobs: int | None = None,
             if digest_cache_path is not None:
                 os.environ[hashing.DIGEST_CACHE_ENV] = str(digest_cache_path)
             hashing.flush_persistent_cache()
-            os.environ[hashing.TEST_WORKERS_ENV] = str(workers)
+            run_item = partial(
+                _run_work_item,
+                slow=slow,
+                lanes=lanes,
+                shard=shard,
+                splits=splits,
+                record_provenance=cache_ctx is not None,
+                repo_root=cache_ctx.root if cache_ctx is not None else None,
+                canaries=canaries,
+                preview=preview,
+            )
             try:
-                # Use spawn on all platforms so workers never inherit live threads or module patches.
-                with ProcessPoolExecutor(max_workers=workers,
-                                         mp_context=multiprocessing.get_context("spawn")) as pool:
-                    mapped = list(pool.map(partial(
-                        _run_work_item,
-                        slow=slow,
-                        lanes=lanes,
-                        shard=shard,
-                        splits=splits,
-                        record_provenance=cache_ctx is not None,
-                        repo_root=cache_ctx.root if cache_ctx is not None else None,
-                        canaries=canaries,
-                        preview=preview,
-                    ), scheduled_items))
+                for limit, entries in sorted(batches.items()):
+                    workers = min(limit, len(entries))
+                    os.environ[hashing.TEST_WORKERS_ENV] = str(workers)
+                    # Stable sort and ordered map preserve each module's equal-weight slice order.
+                    entries.sort(key=lambda entry: (entry[1] not in cold_replays, -entry[0]))
+                    items = [(name, split) for _, name, split in entries]
+                    with ProcessPoolExecutor(max_workers=workers,
+                                             mp_context=multiprocessing.get_context("spawn")) as pool:
+                        for (name, _), part in zip(items, pool.map(run_item, items), strict=True):
+                            grouped[name].append(part)
             finally:
                 if previous_workers is None:
                     os.environ.pop(hashing.TEST_WORKERS_ENV, None)
@@ -604,12 +622,6 @@ def run(only: ModuleFilter = None, slow: bool = False, jobs: int | None = None,
                     os.environ[hashing.TEST_WORKERS_ENV] = previous_workers
                 if digest_cache_path is not None:
                     os.environ.pop(hashing.DIGEST_CACHE_ENV, None)
-            restored: list[ModuleReport | None] = [None] * len(work_entries)
-            for sched_pos, part in zip(scheduled_order, mapped, strict=True):
-                restored[sched_pos] = part
-            for entry, maybe_part in zip(work_entries, restored, strict=True):
-                assert maybe_part is not None  # noqa: S101
-                grouped[entry[2]].append(maybe_part)
         else:
             sources.clear()
         measured_modules: dict[str, float] = {}
@@ -749,7 +761,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-cache", action="store_true",
                         help="run every selected module fresh without reusing cached passing verdicts")
     parser.add_argument("--jobs", type=int,
-                        help="worker processes (default: up to 12 on Linux, 8 on Windows or 2 with slow Git)")
+                        help="workers (up to 12 on Linux, 8 on Windows, 2 for editor tests with slow Git)")
     args = parser.parse_args(argv)
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")

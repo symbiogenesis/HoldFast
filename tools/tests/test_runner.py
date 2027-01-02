@@ -132,7 +132,7 @@ def _focused_union() -> None:
             pool.reset_mock()
             for filters in (("test_a", "missing"), ("test_a", " "), ()):
                 report = runner.run(only=filters)
-                ensure(report.findings and not pool.called, f"runner accepted an incomplete selection: {filters}")
+                ensure(report.findings > 0 and not pool.called, f"runner accepted an incomplete selection: {filters}")
 
 
 def _required_toolchain_lane() -> None:
@@ -375,6 +375,58 @@ def _worker_limits() -> None:
         ensure(runner._worker_budget(None, 0.4) == 1, "automatic limit exceeded available CPUs")
 
 
+def _editor_pool_isolation() -> None:
+    editor = {"test_holdfast_lsp_delta": "# short", "test_authoring": "from tests.lsp_wire import frame",
+              "test_session": "session = DiagnosticSession()"}
+    rest = {f"test_{idx}": "# short" for idx in range(9)}
+    modules = editor | rest
+    observed: list[tuple[str, str]] = []
+
+    def loaded(name: str, *_args: object) -> list[Case]:
+        observed.append((name, os.environ[hashing.TEST_WORKERS_ENV]))
+        return [Case(name, lambda: None)]
+
+    with (temporary_directory(prefix="holdfast-runner-editor-") as root,
+          patch.object(runner, "_worker_budget", side_effect=(2, 8)),
+          patch.object(runner, "_lanes", return_value=_LANES),
+          patch.object(runner, "_module_names", return_value=sorted(modules)),
+          patch.object(runner, "_module_source", side_effect=modules.__getitem__),
+          patch.object(runner, "_load", side_effect=loaded),
+          patch.object(runner, "ProcessPoolExecutor") as pool):
+        pool.return_value.__enter__.return_value.map.side_effect = map
+        record = root / "timings.json"
+        report = runner.run(record=record)
+        ensure(not report.findings and [c.kwargs["max_workers"] for c in pool.call_args_list] == [2, 8],
+               "slow Git should constrain just the separate editor pool")
+        ensure(sorted(observed[:len(editor)]) == sorted((name, "2") for name in editor)
+               and sorted(observed[len(editor):]) == sorted((name, "8") for name in rest),
+               f"wrong membership or worker counts for the two batches: {observed}")
+        ensure([unit["name"] for unit in json.loads(record.read_text(encoding="utf-8"))] == sorted(modules),
+               "editor isolation changed report order or dropped modules")
+
+
+def _focused_scheduling() -> None:
+    calls: list[str] = []
+    with (temporary_directory(prefix="holdfast-runner-scheduling-") as root,
+          patch.object(runner, "TESTS", root / "tools/tests"),
+          patch.object(runner, "LANE", "guest"),
+          patch.object(runner, "_lanes", return_value=_LANES),
+          patch.object(runner, "_load", side_effect=lambda name, *_a: [Case(name, lambda: calls.append(name))]),
+          patch.object(runner, "ProcessPoolExecutor") as pool):
+        pool.return_value.__enter__.return_value.map.side_effect = map
+        runner.TESTS.mkdir(parents=True)
+        (runner.TESTS / "test_short.py").write_text("# lightweight\n" * 50, encoding="utf-8")
+        (runner.TESTS / "test_service.py").write_text("service.verify_projection()", encoding="utf-8")
+        filters = ("short", "service")
+        ensure(not runner.run(only=filters).findings and calls == ["test_service", "test_short"],
+               f"cold native replays started late: {calls}")
+        calls.clear()
+        hints = runner._timing_hints_path(root, slow=False, require_toolchain=False)
+        runner._save_timing_hints(hints, {"test_short": 12.0, "test_service": 1.0})
+        ensure(not runner.run(only=filters).findings and calls == ["test_short", "test_service"],
+               f"fresh focused execution ignored local module costs: {calls}")
+
+
 def _timing_guided_lpt_and_worker_env() -> None:
     scheduled: list[str] = []
     seen_env: list[str | None] = []
@@ -432,6 +484,9 @@ def cases() -> list[Case]:
             Case("runner fans out local BatchChecker modules while preserving shared final_check",
                  _fanout_batch_and_final_check_controls),
             Case("worker limits adapt to slow Git on Windows and honor explicit jobs", _worker_limits),
+            Case("only editor modules run in the slow Git pool and all results retain discovery order",
+                 _editor_pool_isolation),
+            Case("focused batches start cold replays early and prefer measured costs", _focused_scheduling),
             Case("timing-guided LPT and worker budget env stay consistent across runs",
                  _timing_guided_lpt_and_worker_env),
             Case("affected-test capture binds working-tree inputs, runtime, lane, and profile", _affected_input_capture),
