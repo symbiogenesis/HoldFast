@@ -214,8 +214,8 @@ def _overhead_budget() -> None:
     remaining = (2, 1, 1, 2) * 3
     for report, limit, message in (
             (boundary, 333, "exceeds"), (comparison(0, 0), 100, "positive"),
-            (comparison(2, 0), 0, "positive"), (_fixture((2, 1, 1, 0) + remaining), 0, "positive"),
-            (_fixture((2, 1, 0, 2) + remaining), 0, "positive"),
+            (comparison(2, 0), 0, "positive"), (_fixture((2, 1, 1, 0, *remaining)), 0, "positive"),
+            (_fixture((2, 1, 0, 2, *remaining)), 0, "positive"),
             (faster, 0, "bookkeeping"),
             (_fixture(), 100, "seven"), (boundary, -1, "invalid")):
         with raises(ValueError, msg="accepted an out-of-budget or unqualified timing comparison") as raised:
