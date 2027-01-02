@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+module Routing.Table;
+
+import Math.Tries
+{
+    Trie, Empty, Path, High, Low, Stop, Bits, Update, Same, Lookup, ReadOther, ReadUpdate, Longest, ExactWins
+};
+
+import Math.Values
+{
+    Option, Some, None
+};
+
+/// A small switch accepts exactly four destination bits. Port zero is a real port.
+public definition Option<Nat> Forward(Trie<Nat> table, Vec<bool, 4> address) => Longest(table, Bits(address), None<Nat>);
+
+/// A specific destination always overrides the default and any shorter routes.
+public theorem Override(Trie<Nat> table, Vec<bool, 4> address, Nat port)
+    ensures Forward(Update(table, Bits(address), Some(port)), address) == Some(port)
+proof
+{
+    let key = Bits(address);
+    let next = Update(table, key, Some(port));
+    assert Lookup(next, key) == Some(port) by ReadUpdate(table, key, Some(port));
+    assert Longest(next, key, None<Nat>) == Some(port) by ExactWins(next, key, port, None<Nat>);
+}
+
+/// Install an exception and then remove the default. An unrelated exact binding survives both writes.
+public theorem Unrelated(Trie<Nat> table, Path suffix, Nat port, Path other)
+    requires !Same(High(suffix), other)
+    requires !Same(Stop(), other)
+    ensures Lookup(Update(Update(table, High(suffix), Some(port)), Stop(), None<Nat>), other) == Lookup(table, other)
+proof
+{
+    let next = Update(table, High(suffix), Some(port));
+    calc
+    {
+        Lookup(Update(next, Stop(), None<Nat>), other);
+        == Lookup(next, other) by ReadOther(next, Stop(), None<Nat>, other);
+        == Lookup(table, other) by ReadOther(table, High(suffix), Some(port), other);
+    }
+}
+
+private definition Trie<Nat> Routes() => Update(Update(Empty<Nat>(), Stop(), Some<Nat>(7)), High(Stop()), Some<Nat>(0));
+
+private definition Vec<bool, 4> Address() => VCons(true, VCons(false, VCons(true, VCons(false, VNil<bool>()))));
+
+/// Withdrawing a route exposes the parent. The original snapshot remains usable.
+public lemma Withdrawal()
+    ensures Bits(Address()) == High(Low(High(Low(Stop()))))
+    ensures Forward(Empty<Nat>(), Address()) == (None<Nat>)
+    ensures Forward(Routes(), Address()) == Some<Nat>(0)
+    ensures Forward(Update(Routes(), High(Low(Stop())), Some<Nat>(3)), Address()) == Some<Nat>(3)
+    ensures Forward(Update(Routes(), High(Stop()), None<Nat>), Address()) == Some<Nat>(7)
+    ensures Lookup(Routes(), Bits(Address())) == (None<Nat>)
+proof
+{
+    assert Bits(Address()) == High(Low(High(Low(Stop()))));
+    assert Forward(Empty<Nat>(), Address()) == (None<Nat>);
+    assert Forward(Routes(), Address()) == Some<Nat>(0);
+    assert Forward(Update(Routes(), High(Low(Stop())), Some<Nat>(3)), Address()) == Some<Nat>(3);
+    assert Forward(Update(Routes(), High(Stop()), None<Nat>), Address()) == Some<Nat>(7);
+    assert Lookup(Routes(), Bits(Address())) == (None<Nat>);
+}
