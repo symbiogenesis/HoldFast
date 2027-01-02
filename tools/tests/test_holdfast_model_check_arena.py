@@ -30,7 +30,8 @@ def _observed_grants() -> None:
                 subprocess.run(["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror", f"-DFAULT={fault}",
                                 "-I", str(directory), str(observer), "-o", str(exe)],
                                cwd=directory, timeout=60, check=True)
-                result = model_check.conform(source, tree, machine, exe)
+                check_kernel = field is None and opt == "-O2"
+                result = model_check.conform(source, tree, machine, exe, replay_rocq=check_kernel)
                 ensure(result["observer_sha256"] == sha256_bytes(exe.read_bytes())
                        and result["source_sha256"] == sha256_bytes(source), "lost observer or model identity")
                 observations.add(str(result["observations_sha256"]))
@@ -38,6 +39,10 @@ def _observed_grants() -> None:
                     ensure(result["status"] == "edges-checked" and result["states"] == 15
                            and result["runs"] == result["checked_edges"] == result["transitions"] == 14
                            and result["events"] == 45, f"arena coverage at {opt}: {result}")
+                    if check_kernel:
+                        proof = result["rocq"]
+                        ensure(isinstance(proof, dict) and proof["rocqchk"] is True and proof["assumptions"] == []
+                               and proof["statements"] == ["Decision.observations"], f"arena replay failed: {proof}")
                     continue
                 ensure(result["status"] == "mismatch" and result["reason"] == "state"
                        and result["index"] == len(actions) and result["actions"] == actions,

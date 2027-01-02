@@ -338,8 +338,10 @@ The [observer](../../tools/tests/fixtures/arena_lifecycle.c) starts with one
 eight-byte grant and no ordinary allocations. It reads the live grant and
 generation after each action and retains the first grant's cancellation and
 release flags across reset. The [test](../../tools/tests/test_holdfast_model_check_arena.py)
-compares observations at `-O0` and `-O2` across all 14 enabled edges.
-It replays two failures. One faulty version allows reset while a grant
+compares observation digests at `-O0` and `-O2`. For the fault-free `-O2`
+build, Rocq checks that every decoded run follows the resolved model from
+reset and that the runs together cover exactly its 14 reachable edges.
+The test also replays two failures. One faulty version allows reset while a grant
 is live. The other returns the correct error for a late completion but
 clears the new grant. The test covers the trial's call boundaries.
 Device behavior requires separate evidence.
