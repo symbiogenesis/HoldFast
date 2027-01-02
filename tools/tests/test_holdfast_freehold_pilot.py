@@ -2,7 +2,9 @@
 """Check the [pilot export](../toolchain/freehold_pilot.py) across producer and portable boundaries."""
 
 import json
+from functools import cache
 from pathlib import Path
+from threading import Event
 from typing import cast
 from unittest.mock import patch
 
@@ -113,6 +115,9 @@ def _publish() -> None:
             return portable
 
         with (
+            # This fixture keeps one immutable commit throughout the refusal matrix. Reuse
+            # its Git listings only. Every run still checks the current worktree bytes.
+            patch.object(corpus, "_git", cache(corpus._git)),
             patch.object(packet_clight, "_CCOMP", file_sha256(compiler)),
             patch.object(native_stage0_ir, "lower_source_to_stage0_ir", return_value=packet),
             patch.object(native_slot_replay, "qualify_with_inputs", return_value=(service, projection, slots)),
@@ -179,6 +184,8 @@ def _publish() -> None:
             with raises(ValueError, msg="existing export was replaced"):
                 freehold_pilot.prepare(root, output, compiler)
             _replays(root, compiler, revision, decision, review)
+        ensure(corpus.git_revision(root) == revision, "pilot changed the frozen fixture revision")
+        ensure(corpus.committed_source_closure(root, revision) == closure, "pilot modified tracked inputs")
 
 
 def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, object], review: dict[str, object]) -> None:
@@ -193,9 +200,14 @@ def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, obje
         "component_sha256": "component", "preprocessed_sha256": "preprocessed",
         "component_assembly_sha256": "assembly", "producers": {"ccomp": "compiler"},
     }
+    scope = packet_protected._execution_scope(
+        {case: sha256_bytes(case.encode()) for case in packet_protected.ALL_CASES},
+        validation="simulator-observed", all_exits=True,
+    )
     history = {
         **entry, "scope": packet_protected.HISTORY_SCOPE, "directory": str(original.parent),
         "source_closure_sha256": decision["source_closure_sha256"], "deployed_claims_closed": False,
+        "execution_scope": scope,
     }
     instructions = {str(i): "move" for i in range(314)}
     instance = {"discharged": 314, "machine_effects_proved": False, "rows_sha256": "rows",
@@ -204,7 +216,8 @@ def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, obje
         **decision, "scope": "holdfast-packet-clight-instance", "instance": instance,
         "operation_model": {"instructions": instructions, "rows_sha256": "rows"},
     }
-    verification = {"report": str(original), "rocq_verified": True, "deployed_claims_closed": False}
+    verification = {"report": str(original), "rocq_verified": True, "deployed_claims_closed": False,
+                    "execution_scope": {**scope, "validation": "retained-trace-replay"}}
 
     def execute(_root: Path, _compiler: Path, *, all_exits: bool = False) -> dict[str, object]:
         if not all_exits:
@@ -243,7 +256,8 @@ def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, obje
             (instance, "machine_effects_proved", True), (history, "scope", packet_protected.REPORT_SCOPE),
             (history, "component_assembly_sha256", "other"), (history, "producers", {}),
             (history, "deployed_claims_closed", 0), (verification, "rocq_verified", False),
-            (verification, "report_sha256", "other"),
+            (verification, "report_sha256", "other"), (verification, "execution_scope", scope),
+            (verification, "report_sha256", None), (scope, "cases", {}), (verification, "report", "other"),
         ):
             with patch.dict(target, {key: bad}), raises(ValueError, msg=f"prepared replay accepted changed {key}"):
                 freehold_pilot.prepare(root, output, compiler, base=revision, with_replays=True)
@@ -261,6 +275,8 @@ def _replays(root: Path, compiler: Path, revision: str, decision: dict[str, obje
                and result["prepared_header_sha256"] == file_sha256(output / "packet-header.json")
                and result["prepared_history_sha256"] == file_sha256(original)
                and (output / "protected-history.json").read_bytes() == original.read_bytes()
+               and json.loads((output / "protected-recheck.json").read_bytes())
+               == {**verification, "report_sha256": result["prepared_history_sha256"]}
                and json.loads((output / "packet-header.json").read_bytes()) == header
                and result["production_admission"] is False, "prepared reports or review identities changed")
         ensure(not (output / "bundle.json").exists(), "legacy replay unexpectedly wrote a bundle")
@@ -271,8 +287,10 @@ def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays
                  decision: dict[str, object], clight: dict[str, dict[str, object]]) -> None:
     common = {"schema": 1, "accepted": True, "rocq_verified": True, "axioms": []}
     clients, optimized = {}, {}
-    ir = {**common, "scope": "holdfast-native-stage0-ir-v1", "clients": clients, "production_admission": False,
-          "theorems": list(native_stage0_ir.NATIVE_STAGE0_IR_THEOREMS)}
+    ir: dict[str, object] = {
+        **common, "scope": "holdfast-native-stage0-ir-v1", "clients": clients, "production_admission": False,
+        "theorems": list(native_stage0_ir.NATIVE_STAGE0_IR_THEOREMS),
+    }
     opt = {**common, "scope": "holdfast-native-stage0-opt-v1", "clients": optimized,
            "theorems": list(native_stage0_opt.NATIVE_STAGE0_OPT_THEOREMS),
            "translation_validation": {"rocq_verified": True, "production_admission": False}}
@@ -323,7 +341,8 @@ def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays
             directory = root / "-".join(selection)
             with raises(ValueError, msg="supplement accepted without prepared replays"):
                 prepare(directory, *selection, replay=False)
-            index = prepare(directory, *selection)
+            with patch.object(freehold_pilot, "inner_worker_budget", return_value=1):
+                index = prepare(directory, *selection)
             ensure(json.loads((directory / "bundle.json").read_bytes()) == index
                    and index["scope"] == "holdfast-freehold-replay-bundle" and index["schema"] == 1
                    and index["package_frontend"] == {"inputs_sha256": inputs, "frontend_sha256": json_digest(inputs)}
@@ -357,7 +376,55 @@ def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays
         stage0.assert_called_with(root, replay_rocq=True)
         optimizer.assert_called_with(root, replay_rocq=True)
 
+        caller_started, native_started = Event(), Event()
+        histories, clight_report = freehold_pilot._histories, freehold_pilot._clight_report
+
+        def blocked_history(source: Path, compiler_path: Path, protected: dict[str, object],
+                            closure_sha: str) -> tuple[Path, str, dict[str, object]]:
+            ensure(caller_started.wait(10), "supplemental proofs waited for unrelated history checks")
+            return histories(source, compiler_path, protected, closure_sha)
+
+        def overlap(source: Path, packet: Path, compiler_path: Path, kind: str) -> dict[str, object]:
+            if kind == "caller":
+                caller_started.set()
+                ensure(native_started.wait(10), "native proofs waited for the caller report")
+            return clight_report(source, packet, compiler_path, kind)
+
+        def mark_native(_root: Path, *, replay_rocq: bool) -> dict[str, object]:
+            ensure(replay_rocq, "parallel native replay skipped Rocq")
+            native_started.set()
+            return ir
+
+        with (
+            patch.object(freehold_pilot, "inner_worker_budget", return_value=3) as budget,
+            patch.object(freehold_pilot, "_histories", side_effect=blocked_history),
+            patch.object(freehold_pilot, "_clight_report", side_effect=overlap),
+            patch.object(native_stage0_ir, "qualify_native_stage0_ir", side_effect=mark_native),
+        ):
+            parallel = prepare(root / "parallel", *inventories)
+            budget.assert_called_once_with(3)
+            ensure(parallel["sections"] == index["sections"], "parallel replay changed a report or proof inventory")
+
         failed = root / "failed"
+        read_failed = Event()
+
+        def refuse(source: Path, packet: Path, compiler_path: Path, kind: str) -> dict[str, object]:
+            if kind == "read":
+                read_failed.set()
+                raise RuntimeError("reader refused")
+            if kind == "caller":
+                ensure(read_failed.wait(10), "independent proof could not run while caller was busy")
+                raise ValueError("caller refused")
+            return clight_report(source, packet, compiler_path, kind)
+
+        with (
+            patch.object(freehold_pilot, "inner_worker_budget", return_value=3),
+            patch.object(freehold_pilot, "_clight_report", side_effect=refuse),
+            raises(ValueError, msg="accepted failed Clight proofs") as refusal,
+        ):
+            prepare(failed, "clight")
+        ensure(str(refusal.exception) == "caller refused" and not failed.exists(),
+               "parallel replay reported an out-of-order failure or published incomplete evidence")
         with patch.object(packages, "PRODUCER_INPUTS", ("missing.py",)), raises(
                 ValueError, msg="accepted package input missing from the committed files"):
             prepare(failed, "clight")
@@ -375,15 +442,20 @@ def _supplements(root: Path, revision: str, compiler: Path, pilot: Path, replays
                 prepare(failed, *inventories)
             ensure(not failed.exists(), f"published partial bundle on changed {key}")
 
-        def tamper(_root: Path) -> dict[str, object]:
-            stage = add.call_args.args[1].parents[2]
-            (stage / subject).write_bytes(b"changed")
-            return payload
+        def tamper(_root: Path) -> str:
+            # The final revision check follows every worker, regardless of completion order.
+            if add.called:
+                stage = add.call_args.args[1].parents[2]
+                ensure((stage / subject).is_file(), "tamper control ran before the corresponding evidence existed")
+                (stage / subject).write_bytes(b"changed")
+            return revision
 
-        check_payload.side_effect = tamper
         for subject in ("packet-read.json", "copy-ir.json", "first_slice-frames.v", "protected-history.json",
-                        "packet-header.json", "review/packet-ir.json", str(root / "history/report.json")):
-            with raises(ValueError, msg=f"bundle accepted modified {subject}"):
+                        "protected-recheck.json", "packet-header.json", "review/packet-ir.json",
+                        str(root / "history/report.json")):
+            add.reset_mock()
+            with (patch.object(corpus, "git_revision", side_effect=tamper),
+                  raises(ValueError, msg=f"bundle accepted modified {subject}")):
                 prepare(failed, *inventories)
             ensure(not failed.exists(), "modified evidence published")
 

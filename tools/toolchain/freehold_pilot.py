@@ -4,7 +4,7 @@
 import posixpath
 import re
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from itertools import batched
 from pathlib import Path
 from typing import cast
@@ -23,7 +23,7 @@ from toolchain import (
     packet_protected,
 )
 from toolchain.atomic import write_report
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, inner_worker_budget, sha256_bytes
 from toolchain.jsonutil import canonical_bytes, json_digest
 
 type Report = dict[str, object]
@@ -76,13 +76,21 @@ def _native_reports(root: Path, closure: dict[str, str], directory: Path) -> dic
     return files
 
 
-def _histories(root: Path, compiler: Path, protected: Report, closure_sha: str) -> tuple[Path, str]:
+def _histories(root: Path, compiler: Path, protected: Report, closure_sha: str) -> tuple[Path, str, Report]:
     """Reconstruct all ten histories in place and retain the original producer bytes."""
     history = packet_protected.qualify(root, compiler, all_exits=True)
     path = packet_bundle.subject(Path(str(history["directory"])), "report.json")
     verified = packet_protected.verify_histories(root, compiler, path)
-    _check_fields(verified, "history replay", report=str(path), rocq_verified=True, deployed_claims_closed=False)
-    digest = str(verified["report_sha256"])
+    scope = history.get("execution_scope")
+    if (not isinstance(scope, dict) or not isinstance(cases := scope.get("cases"), dict)
+            or cases.keys() != set(packet_protected.ALL_CASES)):
+        raise ValueError("pilot protected history lacks the complete case inventory")
+    _check_fields(scope, "history execution", endpoint=packet_protected.HISTORY_SCOPE, validation="simulator-observed")
+    _check_fields(verified, "history replay", report=str(path), rocq_verified=True, deployed_claims_closed=False,
+                  execution_scope={**scope, "validation": "retained-trace-replay"})
+    digest = verified.get("report_sha256")
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("pilot protected history lacks the verified report digest")
     _, retained = packet_bundle.read_report(path, first_slice.RECEIPT_BYTES, digest)
     if canonical_bytes(retained) != canonical_bytes(history):
         raise ValueError("pilot protected history changed after execution")
@@ -91,7 +99,7 @@ def _histories(root: Path, compiler: Path, protected: Report, closure_sha: str) 
     _check_fields(retained, "protected history", scope=packet_protected.HISTORY_SCOPE,
                   source_closure_sha256=closure_sha, deployed_claims_closed=False,
                   **{key: protected[key] for key in shared})
-    return path, digest
+    return path, digest, verified
 
 
 def _check_clight(report: Report, decision: Report, kind: str) -> None:
@@ -113,15 +121,17 @@ def _check_instance(header: Report, decision: Report) -> None:
                   instructions_sha256=json_digest(instructions), rows_sha256=rows)
 
 
-def _clight_reports(root: Path, stage: Path, compiler: Path, decision: Report) -> dict[str, str]:
-    packet = stage / "review/handoff/packet"
+def _clight_report(root: Path, packet: Path, compiler: Path, kind: str) -> Report:
+    if kind == "clight":
+        return packet_clight.qualify(root, packet, compiler)
+    return packet_clight_representation.qualify(root, packet, compiler, read=kind == "read",
+                                                caller=kind == "caller", loop=kind == "loop")
+
+
+def _clight_reports(stage: Path, decision: Report, proofs: dict[str, Future[Report]]) -> dict[str, str]:
     files = {}
     for kind in ("caller", "clight", "loop", "read", "representation"):
-        if kind == "clight":
-            report = packet_clight.qualify(root, packet, compiler)
-        else:
-            report = packet_clight_representation.qualify(root, packet, compiler, read=kind == "read",
-                                                          caller=kind == "caller", loop=kind == "loop")
+        report = proofs[kind].result()
         _check_clight(report, decision, "additions" if kind == "clight" else kind)
         path = stage / f"packet-{kind}.json"
         write_report(path, report)
@@ -250,36 +260,52 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None, w
             live = producer.get("live_check") if isinstance(producer, dict) else None
             _check_fields(live, item, ran=True, accepted=item != "Q25ba")
         packet_dir = bundle / "packet"
+        replay = cast("Report", verified["packet_replay"])
         prepared: dict[str, str] = {}
         originals: dict[Path, object] = {}
-        if with_replays:
-            # Each Clight replay builds its own compiler and kernel context.
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                instance = pool.submit(packet_clight_representation.qualify, root, packet_dir, compiler, instantiate=True)
-                comparison = pool.submit(packet_clight_representation.qualify, root, packet_dir, compiler, decision=True)
-                history, history_sha = _histories(root, compiler, protected, closure_sha)
-                decision, header = comparison.result(), instance.result()
-            _check_instance(header, decision)
-            write_report(stage / "packet-header.json", header)
-            prepared["packet-header.json"] = file_sha256(stage / "packet-header.json")
-            prepared["protected-history.json"] = history_sha
-            originals[history] = history_sha
-            raw, _ = packet_bundle.read_report(history, first_slice.RECEIPT_BYTES, history_sha)
-            (stage / "protected-history.json").write_bytes(raw)
-        else:
-            decision = packet_clight_representation.qualify(root, packet_dir, compiler, decision=True)
-        replay = cast("Report", verified["packet_replay"])
-        _check_fields(decision, "Clight decision", schema=1, scope="holdfast-packet-clight-decision",
-                      producer_revision=revision, source_closure_sha256=closure_sha,
-                      receipt_sha256=replay["receipt_sha256"], ccomp_sha256=packet_clight._CCOMP,
-                      compiler_replayed=True, proof_replayed=True, production_admission=False,
-                      full_machine_refinement_closed=False,
-                      missing_deployed_evidence=first_slice._unqualified_deployed_claims())
+        proofs: dict[str, Future[Report]] = {}
         groups = {}
-        if with_clight:
-            groups["clight"] = _clight_reports(root, stage, compiler, decision)
-        if with_native:
-            groups["native"] = _native_replays(root, stage, files)
+        pool = ThreadPoolExecutor(max_workers=inner_worker_budget(3))
+        try:
+            if with_replays:
+                # Each Clight replay builds its own compiler and kernel context. Fill freed slots
+                # with the longest standalone checks first, then collect in review order.
+                histories = pool.submit(_histories, root, compiler, protected, closure_sha)
+                comparison = pool.submit(packet_clight_representation.qualify, root, packet_dir, compiler, decision=True)
+                instance = pool.submit(packet_clight_representation.qualify, root, packet_dir, compiler, instantiate=True)
+                if with_clight:
+                    proofs = {
+                        kind: pool.submit(_clight_report, root, packet_dir, compiler, kind)
+                        for kind in ("caller", "read", "representation", "loop", "clight")
+                    }
+                history, history_sha, recheck = histories.result()
+                decision, header = comparison.result(), instance.result()
+                _check_instance(header, decision)
+                write_report(stage / "packet-header.json", header)
+                prepared["packet-header.json"] = file_sha256(stage / "packet-header.json")
+                prepared["protected-history.json"] = history_sha
+                originals[history] = history_sha
+                raw, _ = packet_bundle.read_report(history, first_slice.RECEIPT_BYTES, history_sha)
+                (stage / "protected-history.json").write_bytes(raw)
+                # Keep the local verifier result beside the consumer's fixed-schema indexes.
+                write_report(stage / "protected-recheck.json", recheck)
+                prepared["protected-recheck.json"] = file_sha256(stage / "protected-recheck.json")
+            else:
+                decision = packet_clight_representation.qualify(root, packet_dir, compiler, decision=True)
+            _check_fields(decision, "Clight decision", schema=1, scope="holdfast-packet-clight-decision",
+                          producer_revision=revision, source_closure_sha256=closure_sha,
+                          receipt_sha256=replay["receipt_sha256"], ccomp_sha256=packet_clight._CCOMP,
+                          compiler_replayed=True, proof_replayed=True, production_admission=False,
+                          full_machine_refinement_closed=False,
+                          missing_deployed_evidence=first_slice._unqualified_deployed_claims())
+            native = pool.submit(_native_replays, root, stage, files) if with_native else None
+            if with_clight:
+                groups["clight"] = _clight_reports(stage, decision, proofs)
+            if native is not None:
+                groups["native"] = native.result()
+        finally:
+            # Drain running producers before the staging directory can be removed or published.
+            pool.shutdown(cancel_futures=True)
         for group in groups.values():
             prepared.update(group)
         if (file_sha256(compiler) != packet_clight._CCOMP or corpus.git_revision(root) != revision
