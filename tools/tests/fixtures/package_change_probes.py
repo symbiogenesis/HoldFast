@@ -21,7 +21,7 @@ LOCKED = "scale-proof"
 ALL = (NATIVE, PROOF, REFUSAL, LOCKED)
 SOURCE = "copy_service.hf"
 HARNESS = "copy_service_cases/observations.c"
-PROVIDER = "workspace/weights/v1/Measure.hf"
+PROVIDER = "workspace/weights/Measure.hf"
 MANIFEST = "copy_service.cases.toml"
 EXTRA_CASE = """
 [[case]]

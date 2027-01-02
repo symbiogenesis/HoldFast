@@ -679,7 +679,7 @@ Keep the [lower bound searches](examples/lower_bound.hf) and their overflow,
 off-by-one and stalled loop variants as controls for the
 [range lemmas](docs/assurance/completion-log.md#q25hp-qualify-sequential-contract-well-formedness-and-bounded-range-quantifier-lemmas),
 [diagnostics](docs/assurance/completion-log.md#q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics)
-and search library. Reuse the [frozen settings cases](examples/math-packages/settings/v1/lookup.toml)
+and search library. Reuse the [frozen settings cases](examples/math-packages/settings/lookup.toml)
 for the independent caller and installed repair exercise.
 
 <a id="q25hk"></a>

@@ -90,13 +90,16 @@ def _kernel(directory: Path, arguments: list[str]) -> str:
 
 
 def _upgrade(workspace: Path, old: str, new: str, source: str) -> None:
-    previous = workspace / "weights" / old
+    previous = workspace / "weights"
+    if old != "v1":
+        previous /= old
     current = workspace / "weights" / new
-    shutil.copytree(previous, current)
+    current.mkdir()
     manifest = current / "holdfast-package.toml"
-    manifest.write_text(manifest.read_text().replace(f'revision = "{old}"', f'revision = "{new}"'))
+    template = (previous / manifest.name).read_text()
+    manifest.write_text(template.replace(f'revision = "{old}"', f'revision = "{new}"'))
     (current / "Measure.hf").write_text(source)
-    root = workspace / "scale" / "v1" / "holdfast-package.toml"
+    root = workspace / "scale" / "holdfast-package.toml"
     root.write_text(root.read_text().replace(f'weights = "{old}"', f'weights = "{new}"'))
 
 
@@ -125,7 +128,7 @@ def _client_upgrade() -> None:
             _command("build-package", workspace, lock, "--output", bundle)
             ensure(bundle.read_bytes() == before, "rebuilding the same lock changed the bundle")
 
-            source = (workspace / "weights" / "v1" / "Measure.hf").read_text()
+            source = (workspace / "weights" / "Measure.hf").read_text()
             upgraded_source = source.replace("value.Units + 2", "2 + value.Units")
             _upgrade(workspace, "v1", "v2", upgraded_source)
             _command("build-package", workspace, _lock(workspace), "--output", bundle)
@@ -151,7 +154,7 @@ def _client_upgrade() -> None:
 def _closure_coherence() -> None:
     with temporary_directory() as temporary:
         workspace = _workspace(temporary)
-        provider = workspace / "weights" / "v1"
+        provider = workspace / "weights"
         manifest = provider / "holdfast-package.toml"
         manifest.write_text(manifest.read_text().replace("[dependencies]", """
 "Weights.First" = "First.hf"
@@ -163,7 +166,7 @@ def _closure_coherence() -> None:
 import Weights.Measure;
 public impl {target} : Measure.IMeasured {{ public definition Nat Measure({target} value) => {result}; }}
 """)
-        client = workspace / "scale" / "v1" / "Calibration.hf"
+        client = workspace / "scale" / "Calibration.hf"
         original = client.read_text()
         bundle = workspace.parent / "bundle.json"
         imports = ["import Weights.First;", "import Weights.Second;"]
@@ -205,14 +208,14 @@ public impl Nat : Measure.IMeasured { public definition Nat Measure(Nat value) =
 def _namespace_edition() -> None:
     with temporary_directory() as directory:
         workspace = _workspace(directory)
-        app = workspace / "scale" / "v1"
+        app = workspace / "scale"
         client = app / "Calibration.hf"
         bare = client.read_text().replace("Measure.Weight.Measure(Measure.Make(", "Weight.Measure(Make(")
         client.write_text(bare)
         _command("fmt", client, "--syntax-only")
         _command("build-package", workspace, _lock(workspace), refusal="Weight")
         client.write_text(bare.replace("Weight.Measure(Make(", "Measure.Weight.Measure(Measure.Make("))
-        provider = workspace / "weights" / "v1" / "Measure.hf"
+        provider = workspace / "weights" / "Measure.hf"
         provider.write_text(provider.read_text() + "\npublic definition Nat ReadScale(Nat x) => 9;\n")
         _command("fmt", client, "--syntax-only")
         bundle = directory / "qualified.json"
@@ -223,13 +226,13 @@ def _namespace_edition() -> None:
 def _opaque_provider_upgrade() -> None:
     with temporary_directory() as directory:
         workspace = _workspace(directory)
-        provider = workspace / "weights" / "v1" / "Measure.hf"
+        provider = workspace / "weights" / "Measure.hf"
         source = provider.read_text() + """
 private definition Nat Chosen() => 3;
 public Nat Capacity() ensures result >= 1 => Chosen();
 """
         provider.write_text(source)
-        client = workspace / "scale" / "v1" / "Calibration.hf"
+        client = workspace / "scale" / "Calibration.hf"
         client.write_text(client.read_text() + """
 public lemma PublishedLowerBound()
     ensures (Measure.Capacity() >= 1) == true
@@ -262,7 +265,7 @@ private definition Nat Chosen() => Limit(4).Available;""")
 def _composed_preconditions() -> None:
     with temporary_directory() as directory:
         workspace = _workspace(directory)
-        provider = workspace / "weights" / "v1" / "Measure.hf"
+        provider = workspace / "weights" / "Measure.hf"
         source = provider.read_text() + """
 public Nat Seed() ensures result >= 1 => 3;
 public Nat Keep(Nat n) requires n >= 1 ensures result >= 1 => n;
@@ -270,7 +273,7 @@ public Fn(Nat) -> Nat MakeReader(Nat seed)
     requires seed >= 1 ensures result(7) >= 1 => arg => 6;
 """
         provider.write_text(source)
-        client = workspace / "scale" / "v1" / "Calibration.hf"
+        client = workspace / "scale" / "Calibration.hf"
         original = client.read_text()
         returned_reader_bound = """
 public lemma ReturnedReaderBound()
@@ -328,8 +331,8 @@ def _calibration_synthesis_trial() -> None:
 
     with temporary_directory(prefix="holdfast-calibration-synthesis-") as directory:
         workspace = _workspace(directory)
-        provider = workspace / "weights/v1/Measure.hf"
-        client = workspace / "scale/v1/Calibration.hf"
+        provider = workspace / "weights/Measure.hf"
+        client = workspace / "scale/Calibration.hf"
         authored_provider = provider.read_text(encoding="utf-8")
         authored_client = client.read_text(encoding="utf-8")
         original_adapter = "value.Units + 2"

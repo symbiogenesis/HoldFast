@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// [Gathering vector elements](../../../docs/tooling/elaboration-prototype.md#gathering-vector-elements)
+// [Gathering vector elements](../../docs/tooling/elaboration-prototype.md#gathering-vector-elements)
 module Math.Selection;
 
 // Read position zero, then shift each index of the shorter vector by one.

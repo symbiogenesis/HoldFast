@@ -114,7 +114,7 @@ def _refusals() -> None:
         shutil.copytree(ROOT / "examples/math-packages/encoding", workspace / "encoding")
         lock = directory / "encoding.lock"
         packages.lock_package(ROOT, workspace, "encoding", "v1", lock)
-        text = workspace / "helpers/v1/Text.hf"
+        text = workspace / "helpers/Text.hf"
         provider = text.read_bytes()
         text.write_bytes(provider.replace(b"else if (!ValidUtf8(bytes.Take(start))) Err(SplitScalar)", b""))
         with raises(ValueError) as stale:
@@ -130,7 +130,7 @@ def _refusals() -> None:
 
         refuse("Client.Encoding")
         text.write_bytes(provider)
-        values = workspace / "helpers/v1/Values.hf"
+        values = workspace / "helpers/Values.hf"
         original = values.read_bytes()
         for old, new in (
             (b"Err(error) => Err<Option<T>, E>(error)", b"Err(error) => Ok<Option<T>, E>(None<T>)"),
@@ -142,14 +142,14 @@ def _refusals() -> None:
             values.write_bytes(original.replace(old, new))
             refuse("Math.Values")
         values.write_bytes(original)
-        lookup = workspace / "encoding/v1/Encoding.hf"
+        lookup = workspace / "encoding/Encoding.hf"
         client = lookup.read_bytes()
         wrong = client.replace(b"Transpose(LookupByte(values, index))", b"Transpose(LookupByte(values, 0))")
         ensure(client != wrong, "missing transposed lookup")
         lookup.write_bytes(wrong)
         refuse("Client.Encoding")
         lookup.write_bytes(client)
-        wire = workspace / "helpers/v1/Wire.hf"
+        wire = workspace / "helpers/Wire.hf"
         source = wire.read_bytes()
         wire.write_bytes(source.replace(b"    return false;", b"    return true;", 1))
         refuse("Math.Wire")
@@ -158,7 +158,7 @@ def _refusals() -> None:
         wire.write_bytes(source.replace(b"buffer[1usize] = first;", b"buffer[1usize] = second;"))
         refuse("Math.Wire")
         wire.write_bytes(source)
-        frames = workspace / "encoding/v1/Frames.hf"
+        frames = workspace / "encoding/Frames.hf"
         checked = frames.read_bytes()
         for old, new in (
             (b"FrameSize(254u16, 1u8)", b"FrameSize(253u16, 1u8)"),
@@ -175,7 +175,7 @@ def _refusals() -> None:
                            executable.replace(b"length, header", b"length, 1u8"))
         refuse("Client.Frames")
         frames.write_bytes(checked)
-        client = workspace / "encoding/v1/Encoding.hf"
+        client = workspace / "encoding/Encoding.hf"
         caller = client.read_bytes()
         for old, new in (
             (b"buffer.Slice(3usize, available)", b"buffer.Slice(1usize, available)"),

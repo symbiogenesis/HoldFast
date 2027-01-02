@@ -245,7 +245,7 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
 
 
 def _upgrade(root: Path, artifacts: Path, *, replay_rocq: bool) -> dict[str, bytes]:
-    caller = parser.read_source(artifacts / "examples/math-packages/roster/v1/Shifts.hf")
+    caller = parser.read_source(artifacts / "examples/math-packages/roster/Shifts.hf")
     report = package_evidence.compare_locked_packages(
         root, artifacts, artifacts / MAP_LOCKS["v1"], artifacts, artifacts / MAP_LOCKS["v2"],
         client_source=caller, client_module="Roster.Shifts", replay_rocq=replay_rocq, review_api=True,

@@ -127,10 +127,10 @@ The [command registry](toolchain/commands.py) selects the environment for each i
 | Command | Lane | Purpose |
 | --- | --- | --- |
 | `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [recovery across providers](../docs/language/application-profile.md#testing-recovery-across-providers) in memory and on SQLite. The guest adds locked binding and effect checks. |
-| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../stdlib/common/v1/Common.hf) and an importing client |
+| `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../stdlib/common/Common.hf) and an importing client |
 | `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
 | `python tools/run.py holdfast-parser benchmark-word-count [--replay-rocq]` | guest | Measure [bounded word updates](../docs/tooling/elaboration-prototype.md#measuring-bounded-updates), key copies, code, static frame and optional source proof costs |
-| `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/v1/Encoding.hf) |
+| `python3 tools/run.py test --only holdfast_encoding --require-toolchain` | guest | Check [optional lookup, conversions, byte order, text and capacity](../examples/math-packages/encoding/Encoding.hf) |
 | `python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain` | guest | Replay [vector, ring, map and set laws and costs](../docs/tooling/bounded-collections.md) |
 | `python3 tools/run.py test --only holdfast_hashmap --require-toolchain` | guest | Check [32-bit hash map](../docs/tooling/bounded-collections.md#hash-map-for-32-bit-keys) collisions, deletion and access bounds and time optimized operations |
 | `python3 tools/run.py test --only holdfast_offline_reference --require-toolchain` | guest | Check [export coverage, example verdicts and the lookup exercise](../docs/tooling/authoring-tools.md#offline-library-reference) |

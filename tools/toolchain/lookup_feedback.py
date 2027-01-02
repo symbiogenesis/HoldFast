@@ -37,9 +37,9 @@ from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import json_digest
 
 type Object = dict[str, object]
-CALLER = "examples/math-packages/settings/v1/Lookup.hf"
-SORT = "stdlib/sequences/v1/PairedSort.hf"
-SEARCH = "stdlib/sequences/v1/Search.hf"
+CALLER = "examples/math-packages/settings/Lookup.hf"
+SORT = "stdlib/sequences/PairedSort.hf"
+SEARCH = "stdlib/sequences/Search.hf"
 NATIVE = "duplicate-and-miss"
 PROOF = "lookup-proof"
 CASES = (NATIVE, PROOF)
@@ -78,7 +78,10 @@ def _edits(workspace: Path) -> dict[str, bytes]:
 
 def _stage(root: Path, folder: Path) -> None:
     for package in starter.LESSON_PACKAGES:
-        shutil.copytree(root / package, folder / package)
+        (folder / package).mkdir(parents=True)
+        for source in (root / package).iterdir():
+            if source.is_file():
+                shutil.copyfile(source, folder / package / source.name)
     for name in starter.LESSON_FILES:
         if name != LOCK:
             shutil.copyfile(root / name, folder / name)
@@ -277,7 +280,7 @@ def _late(workspace: Path, lock: bytes, baseline: Object, edit: str, change: byt
     session = diagnostic_session.DiagnosticSession()
     inputs = {source.relative_to(workspace).as_posix(): source.read_bytes()
               for package in starter.LESSON_PACKAGES
-              for source in (workspace / package).rglob("*") if source.is_file()}
+              for source in (workspace / package).iterdir() if source.is_file()}
     inputs[packages.WORKSPACE_MANIFEST] = (workspace / packages.WORKSPACE_MANIFEST).read_bytes()
     session.update_document(inputs[CALLER], dependencies={**inputs, LOCK: lock})
     evidence = cast("Object", cast("Object", baseline["outcomes"])[PROOF])

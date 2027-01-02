@@ -480,7 +480,7 @@ For example, from a checkout with an `out` directory, run the following commands
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages finite-maps v1 --output out/maps-v1.lock
 python tools/run.py holdfast-parser lock-package examples/math-packages finite-maps v2 --output out/maps-v2.lock
-python tools/run.py holdfast-parser compare-package-evidence examples/math-packages out/maps-v1.lock examples/math-packages out/maps-v2.lock --client-source examples/math-packages/roster/v1/Shifts.hf --publish-upgrade out/maps-review
+python tools/run.py holdfast-parser compare-package-evidence examples/math-packages out/maps-v1.lock examples/math-packages out/maps-v2.lock --client-source examples/math-packages/roster/Shifts.hf --publish-upgrade out/maps-review
 ```
 
 The last command writes a new directory. Use `--verify-upgrade out/maps-review`
@@ -510,7 +510,7 @@ callbacks with their dependency paths and package instances. Recheck the
 after relocking. An unchanged logical premise can require a new grant when
 the owning package instance changes.
 
-The example above returns nonzero. The [roster caller](../../examples/math-packages/roster/v1/Shifts.hf)
+The example above returns nonzero. The [roster caller](../../examples/math-packages/roster/Shifts.hf)
 replays with both versions, but the public transparent definitions of
 `Fill`, `Repeat` and `Set` change. The offline bundle includes this example
 under `artifacts/reference/finite-maps/`. A diagnostic bundle labels skipped
@@ -605,7 +605,7 @@ In [settings v2](../../examples/math-packages/settings/v2/Lookup.hf),
 four lengths agree and that filtering the paired rows by any key gives
 the same sequence before and after the call. This predicate is erased.
 Key order is a separate quantified guarantee. The
-[importing caller](../../examples/math-packages/settings-caller/v1/Resolve.hf)
+[importing caller](../../examples/math-packages/settings-caller/Resolve.hf)
 uses the success guard to discharge the order premise and returns the
 cut, reserving four for refusal. The [caller proof](../../tools/tests/fixtures/settings_caller_v2.v)
 justifies reading a hit's payload at that cut.
@@ -652,7 +652,7 @@ In `foreach (in item, let i in keys)`, the fresh, immutable `i` names `k`
 in the loop contracts and body. It has type `usize` for spans and slots,
 `Nat` for mathematical vectors and sequences. The index grants no access.
 Indexing a second collection still requires permissions and a bounds proof.
-The [first-match scan](../../stdlib/sequences/v1/Search.hf)
+The [first-match scan](../../stdlib/sequences/Search.hf)
 returns `i` on a hit and the original length on exhaustion.
 
 | Control flow | Position and obligation |
@@ -771,7 +771,7 @@ The two builds share a host and workload.
 
 #### Bounded paired sort
 
-The [paired sort](../../stdlib/sequences/v1/PairedSort.hf) uses two disjoint
+The [paired sort](../../stdlib/sequences/PairedSort.hf) uses two disjoint
 byte spans as keys and payloads. It sorts up to three pairs by exchanging the
 two keys and their payloads together. The checked swap specifies all four
 byte updates. Unequal lengths or more than three entries return `false` with
@@ -786,8 +786,8 @@ fails the pair-preservation control.
 
 #### Settings lookup
 
-The [settings package](../../examples/math-packages/settings/v1/Lookup.hf)
-imports the sort and [byte searches](../../stdlib/sequences/v1/Search.hf).
+The [settings package](../../examples/math-packages/settings/Lookup.hf)
+imports the sort and [byte searches](../../stdlib/sequences/Search.hf).
 For rows `(8, 21), (3, 5), (8, 34)`, sorting puts key 3 first. Looking up 8
 selects index 1 and value 21. Looking up 4 gives the same insertion point
 but no value. The strict prefix excludes all earlier indices. On a miss
@@ -824,7 +824,7 @@ storage fully initialized. Reads require prior initialization. Use a
 `Result<T, E>` factory when the caller supplies no storage.
 
 For operations on an initialized caller buffer, the `Into` suffix
-identifies the destination-taking form. [`TranscodeInto`](../../stdlib/helpers/v1/Wire.hf)
+identifies the destination-taking form. [`TranscodeInto`](../../stdlib/helpers/Wire.hf)
 takes a readable source and a disjoint `ref` destination. A short span
 leaves the destination unchanged. Success writes precisely two bytes and
 preserves the suffix. The contract specifies these effects independently

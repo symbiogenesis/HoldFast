@@ -133,10 +133,13 @@ def _workspace_inventory() -> None:
     with temporary_directory(prefix="holdfast-package-inventory-") as root:
         paths: list[str] = []
 
-        def package(workspace: str, name: str, dependencies: str = "") -> None:
-            manifest = root / workspace / name / "v1/holdfast-package.toml"
+        def package(workspace: str, name: str, dependencies: str = "", *, revision: str = "v1") -> None:
+            directory = root / workspace / name
+            if revision != "v1":
+                directory /= revision
+            manifest = directory / "holdfast-package.toml"
             manifest.parent.mkdir(parents=True)
-            manifest.write_text(f'name = "{name}"\nrevision = "v1"\n[dependencies]\n{dependencies}', encoding="utf-8")
+            manifest.write_text(f'name = "{name}"\nrevision = "{revision}"\n[dependencies]\n{dependencies}', encoding="utf-8")
             paths.append(manifest.relative_to(root).as_posix())
 
         package("math", "dispatch")
@@ -151,13 +154,15 @@ def _workspace_inventory() -> None:
         package("stdlib", "common")
         package("math", "slices", 'common = "v1"')
         package("other", "slices", 'common = "v1"')
+        package("stdlib", "common", revision="v2")
+        package("math", "updated", 'common = "v2"')
         (root / "holdfast-workspace.toml").write_text('roots = ["stdlib", "math"]\n', encoding="utf-8")
         rows = dependencies._workspace_packages(root, paths, configured=True)
-        ensure([row.status for row in rows[-2:]] == ["current", "error"], "incorrect library visibility")
+        ensure([row.status for row in rows[-3:]] == ["current", "error", "current"], "incorrect library visibility")
         package("math", "common")
         with raises(ValueError):
             dependencies._workspace_packages(root, paths, configured=True)
-        (root / paths[0]).write_text('name = "dispatch"\nrevision = "v2"\n', encoding="utf-8")
+        (root / "stdlib/common/v2/holdfast-package.toml").write_text('name = "common"\nrevision = "v3"\n', encoding="utf-8")
         with raises(ValueError):
             dependencies._workspace_packages(root, paths)
 

@@ -134,11 +134,11 @@ and [independent descriptor review](https://github.com/symbiogenesis/FreeHold/bl
 
 ### Named dictionaries and explicit selection
 
-The [key library](../../stdlib/key-policies/v1/Keys.hf)
+The [key library](../../stdlib/key-policies/Keys.hf)
 uses an ordinary `Policy<T>` record today. A pure projection from `T` to
 `Nat` supplies both equality and the code reduced modulo the table size.
 `SameBucket` and `InBounds` cover any projection and positive capacity.
-The [locked tag client](../../examples/math-packages/key-client/v1/Tags.hf)
+The [locked tag client](../../examples/math-packages/key-client/Tags.hf)
 passes `Keys.Exact()` or `Keys.AsciiFold()` explicitly. The latter equates
 ASCII capitals with their lowercase forms. In a 16-bucket table, A and Q
 collide under exact comparison. The client compares their codes and

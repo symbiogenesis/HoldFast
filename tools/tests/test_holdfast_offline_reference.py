@@ -33,8 +33,8 @@ def _search(bundle: Path, page: str, ids: list[str]) -> None:
            index.read_text(encoding="ascii").replace("<", r"\u003c") in page, "browser and CLI indexes differ")
     lower = next(row for row in data["declarations"] if row["id"] == "Sequences.Search.LowerBound")
     provider = bundle / lower["path"]
-    ensure(lower["path"] == "stdlib/sequences/v1/Search.hf" and 'href="../stdlib/sequences/v1/Search.hf"' in page
-           and 'href="../examples/math-packages/settings/v1/Lookup.hf"' in page, "incorrect library or example link")
+    ensure(lower["path"] == "stdlib/sequences/Search.hf" and 'href="../stdlib/sequences/Search.hf"' in page
+           and 'href="../examples/math-packages/settings/Lookup.hf"' in page, "incorrect library or example link")
     ensure(lower["instance"] == json.loads(lock.read_bytes())["packages"]["sequences"]["instance"]
            and lower["source_sha256"] == file_sha256(provider)
            and provider.read_bytes()[slice(*lower["span"])].startswith(b"public usize LowerBound("),
@@ -149,9 +149,9 @@ def _reference() -> None:
             shutil.copytree(ROOT / directory, bundle / directory)
         shutil.copyfile(ROOT / packages.WORKSPACE_MANIFEST, bundle / packages.WORKSPACE_MANIFEST)
         lock = bundle / reference.LOCK
-        catalog = bundle / "examples/math-packages/guide/v1/catalog.toml"
+        catalog = bundle / "examples/math-packages/guide/catalog.toml"
         original = catalog.read_bytes()
-        provider = bundle / "stdlib/sequences/v1/Order.hf"
+        provider = bundle / "stdlib/sequences/Order.hf"
         provider.write_bytes(provider.read_bytes().replace(
             b"Slice a sequence", b"</script><script>bad()</script> Slice a sequence",
         ))

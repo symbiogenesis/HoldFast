@@ -513,7 +513,7 @@ def _locked_rule() -> None:
     with temporary_directory(prefix="holdfast-locked-rule-") as directory:
         workspace = directory / "workspace"
         shutil.copytree(ROOT / "examples/packages", workspace)
-        source = workspace / "scale/v1/Calibration.hf"
+        source = workspace / "scale/Calibration.hf"
         call = "public definition Nat Call(Nat n) => Guarded(n);"
         source.write_text("""module Scale.Calibration;
 public definition Nat Guarded(Nat n)
@@ -545,7 +545,7 @@ diagnostic = {{ kind = "type", line = 5, column = {call.index("Guarded") + 1}, r
             package_cases.run_manifest(ROOT, manifest)
         ensure("Weights.Measure" in str(error.exception) and "Scale.Calibration" in str(error.exception),
                str(error.exception))
-        provider = workspace / "weights/v1/Measure.hf"
+        provider = workspace / "weights/Measure.hf"
         provider.write_text("module Weights.Measure;\npublic definition Nat Guarded(Nat n) requires Positive: n > 0 => n;\n",
                             encoding="utf-8")
         caller = call.replace("Guarded(n)", "Measure.Guarded(n)")

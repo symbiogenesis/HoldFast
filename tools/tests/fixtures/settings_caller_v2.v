@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-(* The [caller](../../../examples/math-packages/settings-caller/v1/Resolve.hf)
+(* The [caller](../../../examples/math-packages/settings-caller/Resolve.hf)
    obtains the partition from the [public contracts](../../../docs/language/first-release.md#composing-sort-and-lookup).
    Filtering describes the observations in the proof only. *)
 From Stdlib Require Import Lists.List Arith.PeanoNat Lia.

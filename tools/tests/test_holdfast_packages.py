@@ -11,8 +11,8 @@ from tests.harness import Case, ensure, raises, temporary_directory
 from toolchain import packages, parser
 
 
-def _write(workspace: Path, name: str, revision: str, deps: dict[str, str], module: str) -> Path:
-    directory = workspace / name / revision
+def _write(workspace: Path, name: str, revision: str, deps: dict[str, str], module: str, *, direct: bool = False) -> Path:
+    directory = workspace / name if direct else workspace / name / revision
     directory.mkdir(parents=True)
     (directory / "module.hf").write_text(f"module {module};\n", encoding="utf-8")
     (directory / "target.cfg").write_bytes(b"stable-build-input")
@@ -101,6 +101,37 @@ def _configured_workspace() -> None:
         _write(workspace / "stdlib", "lib", "v2", {}, "Lib")
         _refuses(workspace, "ambiguous package lib", lock=graph.lock)
         _refuses(workspace, "ambiguous package lib")
+
+
+def _direct_manifests() -> None:
+    with temporary_directory() as directory:
+        workspace = directory.resolve()
+        root = workspace / "packages"
+        (workspace / packages.WORKSPACE_MANIFEST).write_bytes(b'roots = ["packages"]')
+        lib = _write(root, "lib", "current", {}, "Lib", direct=True)
+        older = _write(root, "lib", "older", {}, "Old")
+        _write(root, "main", "v1", {"lib": "current"}, "Main", direct=True)
+        producer: packages.Object = {"frontend": "fixed"}
+        graph = packages.resolve(workspace, "main", "v1", producer)
+        ensure(packages.package_path(graph.lock, "lib") == "packages/lib"
+               and packages._authoring_paths(workspace, graph.lock, "main") == {"Main": root / "main/module.hf"},
+               "direct package paths lost the workspace root")
+        ensure(packages.package_selections(root) == [("lib", "current"), ("lib", "older"), ("main", "v1")],
+               "missing direct or revision-specific manifest")
+        other = packages.resolve(root, "lib", "older", producer)
+        ensure(packages.package_directory(root, other.lock, "lib") == older and set(other.sources) == {"Old"},
+               "revision-specific package picked up its parent's sources")
+        with raises(ValueError):
+            packages.resolve(root, "lib", "missing", producer)
+        duplicate = _write(root, "lib", "current", {}, "Lib")
+        _refuses(workspace, "ambiguous package lib@current")
+        with raises(ValueError):
+            packages.package_selections(root)
+        (lib / packages.MANIFEST).unlink()
+        _refuses(workspace, "stale package lock", lock=graph.lock)
+        relocated = packages.resolve(workspace, "main", "v1", producer)
+        ensure(packages.package_directory(workspace, relocated.lock, "lib") == duplicate
+               and relocated.scopes == graph.scopes, "moving identical sources changed package identity")
 
 
 def _workspace_boundaries() -> None:
@@ -239,6 +270,7 @@ def _package_editions() -> None:
 def cases() -> list[Case]:
     return [Case("bound-relocatable-closure-and-file-invalidation", _locked_inputs),
             Case("workspace-roots-bind-paths-without-changing-package-identity", _configured_workspace),
+            Case("direct manifests coexist with distinct pinned revisions", _direct_manifests),
             Case("workspace-roots-require-explicit-contained-directories", _workspace_boundaries),
             Case("workspace-roots-refuse-aliased-inputs", _workspace_aliases, lane="guest"),
             Case("edition-selected-per-package-and-bound-in-lock", _package_editions),

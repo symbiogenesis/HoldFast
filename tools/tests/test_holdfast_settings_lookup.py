@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the frozen [settings table](../../examples/math-packages/settings/v1/lookup.toml) across two sort networks."""
+"""Check the frozen [settings table](../../examples/math-packages/settings/lookup.toml) across two sort networks."""
 
 import re
 import shutil
@@ -14,8 +14,8 @@ from toolchain.ast import HoldFastError
 from toolchain.lookup_feedback import other_network
 
 _ROOT = TOOLS.parent
-_PROVIDER = Path("sequences/v1")
-_CALLER = Path("settings/v1")
+_PROVIDER = Path("sequences")
+_CALLER = Path("settings")
 _SORT = _PROVIDER / "PairedSort.hf"
 _SEARCH = _PROVIDER / "Search.hf"
 INDEPENDENT_CASES = True

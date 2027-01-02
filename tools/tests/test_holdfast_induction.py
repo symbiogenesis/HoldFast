@@ -207,8 +207,8 @@ def _raster() -> None:
         checked = {(claim.module, claim.declaration) for claim in report.claims
                    if claim.establishing_outcome == "kernel-proof"}
         ensure(checked == {("Math.Walk", "Count"), ("Raster.Scan", "Fits")}, str(checked))
-    provider = (workspace / "walk/v1/Walk.hf").read_bytes()
-    client = (workspace / "raster/v1/Scan.hf").read_bytes()
+    provider = (workspace / "walk/Walk.hf").read_bytes()
+    client = (workspace / "raster/Scan.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         def parse(program: bytes) -> object:
             return parser.parse_source(compiled, program, surface=True)

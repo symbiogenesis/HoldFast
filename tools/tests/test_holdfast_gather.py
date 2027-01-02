@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check [vector selection](../../stdlib/selection/v1/Selection.hf) at arbitrary lengths."""
+"""Check [vector selection](../../stdlib/selection/Selection.hf) at arbitrary lengths."""
 
 import shutil
 
@@ -12,7 +12,7 @@ SELECTION = TOOLS.parent / "stdlib/selection"
 
 
 def _gather() -> None:
-    source = (SELECTION / "v1/Selection.hf").read_bytes()
+    source = (SELECTION / "Selection.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         def check(program: bytes) -> str:
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina

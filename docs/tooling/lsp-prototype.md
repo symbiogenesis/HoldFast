@@ -499,7 +499,7 @@ The [locked package](elaboration-prototype.md#locked-mathematical-packages)
 supplies the declarations, import aliases and public contracts. The worker
 checks the rest of the buffer and all other open modules against the lock.
 
-For example, start the server on the [slices package](../../examples/math-packages/slices/v1/Slices.hf)
+For example, start the server on the [slices package](../../examples/math-packages/slices/Slices.hf)
 in the native guest.
 
 ```console

@@ -108,7 +108,7 @@ def qualify(root: Path) -> dict[str, object]:
         workspace = stage / "package sources"
         shutil.copytree(root / "examples" / "packages", workspace)
         broken = workspace / "scale" / "broken"
-        shutil.copytree(workspace / "scale" / "v1", broken)
+        shutil.copytree(root / "examples/packages/scale", broken)
         manifest = broken / packages.MANIFEST
         manifest.write_text(manifest.read_text().replace('revision = "v1"', 'revision = "broken"'))
         source = broken / "Calibration.hf"
@@ -127,7 +127,7 @@ def qualify(root: Path) -> dict[str, object]:
             "plugin": str(plugin), "root": str(root), "workspace": str(workspace),
             "command": [sys.executable, str(root / "tools/run.py"), "holdfast-parser", "bsp", str(workspace), *map(str, locks)],
             "target": targets[0], "dependency": targets[0].rsplit("/", 1)[0] + "/weights", "broken": targets[2],
-            "input": str(workspace / "weights/v1/Measure.hf"), "observations": str(observations),
+            "input": str(workspace / "weights/Measure.hf"), "observations": str(observations),
         }))
         script = stage / "qualify.lua"
         script.write_text(SESSION, encoding="utf-8")
@@ -163,7 +163,7 @@ def qualify(root: Path) -> dict[str, object]:
                         or row["dependencies"] != [{"uri": f"{prefix}/{dep}"} for dep in package["dependencies"]]):
                     raise ValueError(f"bsp.nvim loaded different target information: {row}")
                 filename, = package["modules"].values()
-                expected_sources[uri] = (workspace / name / package["revision"] / filename).as_uri()
+                expected_sources[uri] = (packages.package_directory(workspace, locked, name) / filename).as_uri()
         if set(target_rows) != set(expected_sources) or len(actual["sources"]) != len(expected_sources):
             raise ValueError("bsp.nvim loaded a different target inventory")
         for item in actual["sources"]:

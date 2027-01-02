@@ -390,7 +390,7 @@ def _mutations(closure: packages.Closure, linked: dict[str, CheckedElaboration],
 
 
 def _upgrade(root: Path, workspace: Path, lock: Path) -> None:
-    manifest = workspace / "roster/v1" / packages.MANIFEST
+    manifest = workspace / "roster" / packages.MANIFEST
     previous = manifest.read_bytes()
     manifest.write_bytes(previous.replace(b'finite-maps = "v1"', b'finite-maps = "v2"'))
     try:
@@ -413,7 +413,7 @@ def qualify(root: Path, output: Path | None = None, *, measure: bool = False) ->
         retained = Path(temp) / "proofs"
         previous: dict[str, bytes] = {}
         reports: dict[str, object] = {}
-        caller = workspace / "roster/v1/Shifts.hf"
+        caller = workspace / "roster/Shifts.hf"
         original_caller = caller.read_bytes()
         changed: set[str] = set()
         for version in ("v1", "v2"):

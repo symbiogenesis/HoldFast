@@ -30,8 +30,8 @@ def _domains() -> None:
 
 
 def _clients() -> None:
-    library = (WORKSPACE / "simulation/v1/Simulation.hf").read_bytes()
-    cursor = (WORKSPACE / "cursor/v1/Offset.hf").read_bytes()
+    library = (WORKSPACE / "simulation/Simulation.hf").read_bytes()
+    cursor = (WORKSPACE / "cursor/Offset.hf").read_bytes()
     with parser.cached_build(ROOT) as compiled:
         def check(provider: bytes, client: bytes) -> None:
             elaborate.elaborate_package([(data, parser.parse_source(compiled, data, surface=True))

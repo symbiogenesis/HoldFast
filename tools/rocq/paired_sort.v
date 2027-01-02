@@ -3,7 +3,7 @@
 From Stdlib Require Import Arith.PeanoNat Lists.List Sorting.Permutation Sorting.Sorted Lia.
 Import ListNotations.
 
-(* Model of the compare/exchange sequence in [PairedSort](../../stdlib/sequences/v1/PairedSort.hf). *)
+(* Model of the compare/exchange sequence in [PairedSort](../../stdlib/sequences/PairedSort.hf). *)
 Module PairedSortModel.
 
 Definition row := (nat * nat)%type.
