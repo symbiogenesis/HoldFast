@@ -56,7 +56,7 @@ find a bug in the order of events and repair a proof.
 | [Language server](tooling/lsp-prototype.md) | Edit pure code, inspect a proof or navigate a locked package |
 | [Authoring tools](tooling/authoring-tools.md) | Formatting, lints, documentation, and checked edit previews |
 | [Testing and verification](tooling/testing.md) | Unit examples, integration and property tests, expected diagnostics, proof replay and mutation analysis |
-| [Offline library reference](tooling/authoring-tools.md#offline-library-reference) | Search package exports and proofs, then run the [lookup exercise](../examples/lookup.md) |
+| [Offline library reference](tooling/authoring-tools.md#offline-library-reference) | Search package exports and proofs, then run the [lookup exercise](../examples/lookup/README.md) |
 | [Bounded collections](tooling/bounded-collections.md) | Byte vector, ring FIFO, map and set with caller-supplied storage |
 | [Ownership loops](tooling/ownership-loops.md) | Worker and publication retry checks, erasure and native comparisons |
 | [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |

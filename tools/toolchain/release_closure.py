@@ -26,6 +26,7 @@ from toolchain import (
     elaborate,
     first_slice,
     gallina_module_name,
+    lookup_lesson,
     offline_reference,
     package_evidence,
     packages,
@@ -80,9 +81,10 @@ CONFORMANCE_FIXTURES: Final[tuple[str, ...]] = (
 # The package lock binds the frontend. The installed commands additionally
 # need the case runner, diagnostic, editor and native execution modules.
 _STARTER_MODULES = (
-    "asm", "assurance_presets", "cheriasm_pin", "clause_diagnostics", "clause_models", "cli/holdfast_lsp",
+    "asm", "assurance_presets", "cheriasm_pin", "clause_diagnostics", "clause_models",
+    "cli/holdfast", "cli/holdfast_lsp", "cli/holdfast_test",
     "commit_trace", "compiler_diff", "compiler_services", "compiler_worker", "completion",
-    "contract_diff", "dialect", "elaboration_check", "first_slice", "inspection",
+    "contract_audit", "contract_diff", "dialect", "elaboration_check", "first_slice", "guard_mutation", "inspection",
     "inspection_facts", "inspection_reader", "inspection_scopes", "inspection_syntax",
     "inspection_types", "lower_bound", "lsp", "lsp_action_clients", "lsp_actions", "lsp_arguments", "lsp_clients",
     "lsp_discovery", "lsp_format", "lsp_package_proof_clients", "lsp_proof_clients", "lsp_proofs",
@@ -91,7 +93,8 @@ _STARTER_MODULES = (
     "obligations", "package_cases", "package_diagnostics", "package_evidence", "package_selection", "packet_bundle", "packet_entry",
     "packet_runtime", "packet_trace", "parser_checked", "proof_probe", "protocol_json", "pure_session",
     "runtime_ownership", "runtime_primitives", "sarif", "sarif_reader", "schema", "smt_trial",
-    "signature_fields", "solver_ledger", "statement_review", "sync_lowering", "theorem_matching", "utf8_scan",
+    "signature_fields", "solver_ledger", "spec_closure", "statement_review", "suite_mutation", "suite_properties",
+    "sync_lowering", "testing", "theorem_matching", "trace_benchmark", "utf8_scan",
 )
 
 
@@ -219,13 +222,14 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
     categories = {
         "language_sources": members((
             *(root / "examples").rglob("*"), *(root / "stdlib").rglob("*"),
-            root / packages.WORKSPACE_MANIFEST, root / "lookup.cases.toml",
+            root / packages.WORKSPACE_MANIFEST,
         )),
         "library_proofs": members((root / "tools" / "rocq").glob("*.v")),
         "conformance_fixtures": sorted(CONFORMANCE_FIXTURES),
         "notices": sorted({*REQUIRED_NOTICES, *ADDITIONAL_DOCS}),
         "toolchain_locks": sorted(TOOLCHAIN_LOCK_PATHS),
         "starter": _starter_paths(root),
+        "starter_sources": lookup_lesson.sources(root),
     }
     first_for_parent: dict[Path, str] = {}
     for category, rel_paths in categories.items():

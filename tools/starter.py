@@ -15,10 +15,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = "tools/starter.py"
 RECEIPT = "manifest.json"
-COMMANDS = ("build-package", "test-package", "lock-package", "packet-example", "lsp")
-LESSON_FILES = ("holdfast-workspace.toml", "lookup.cases.toml", "examples/lookup.md", "examples/lookup.c",
-                "examples/settings.lock.json")
-LESSON_PACKAGES = ("stdlib/core/ranges", "stdlib/sequences/byte-sequences", "examples/math-packages/settings")
+COMMANDS = ("holdfast", "build-package", "lock-package", "packet-example", "lsp")
+GUIDE = "examples/lookup/README.md"
+TEMPLATE = "examples/lookup/holdfast.tests.template.toml"
+ASSETS = (GUIDE, TEMPLATE, "examples/lookup/lookup.c")
+LOCK = "examples/settings.lock.json"
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -34,7 +35,7 @@ def _check_relative_path(name: str) -> None:
         raise ValueError(f"invalid release path: {name}")
 
 
-def _inventory(raw: bytes, expected: str) -> dict[str, str]:
+def _inventory(raw: bytes, expected: str) -> tuple[dict[str, str], dict[str, str]]:
     if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("release manifest differs from the supplied SHA-256")
     manifest = json.loads(raw, object_pairs_hook=_unique)
@@ -46,13 +47,16 @@ def _inventory(raw: bytes, expected: str) -> dict[str, str]:
         if not isinstance(key, str) or not isinstance(value, str):
             raise TypeError("invalid release artifact entry")
         files[key] = value
-    required = {LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
-                "reference/index.html", *LESSON_FILES}
+    required = {LAUNCHER, "tools/run.py", "tools/pyproject.toml", "tools/uv.lock", "reference/index.html", LOCK}
     if not required.issubset(files):
         raise ValueError("incomplete starter inventory")
     for name in files:
         _check_relative_path(name)
-    return files
+    sources = manifest["categories"]["starter_sources"]
+    if (not isinstance(sources, list) or not all(isinstance(path, str) and path in files for path in sources)
+            or not {"holdfast-workspace.toml", *ASSETS}.issubset(sources)):
+        raise ValueError("incomplete starter sources")
+    return files, {name: files[name] for name in (*sources, LOCK)}
 
 
 def _checked(source: Path, name: str, digest: str) -> bytes:
@@ -63,6 +67,11 @@ def _checked(source: Path, name: str, digest: str) -> bytes:
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError(f"artifact digest mismatch: {name}")
     return data
+
+
+def project_path(name: str) -> str:
+    """Place the verified suite beside the workspace manifest so all inputs are local."""
+    return "holdfast.tests.toml" if name == TEMPLATE else name
 
 
 def create_workspace_roots(folder: Path) -> None:
@@ -84,7 +93,7 @@ def _publish(source: Path, destination: Path, files: dict[str, str], *, receipt:
         staged = Path(temporary) / "new"
         for name, digest in files.items():
             data = _checked(source, name, digest)
-            path = staged / name
+            path = staged / (name if receipt is not None else project_path(name))
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as output:
                 output.write(data)
@@ -95,15 +104,6 @@ def _publish(source: Path, destination: Path, files: dict[str, str], *, receipt:
         else:
             create_workspace_roots(staged)
         staged.rename(destination)
-
-
-def _lesson(files: dict[str, str]) -> dict[str, str]:
-    lesson = {name: digest for name, digest in files.items()
-              if name in LESSON_FILES or name.rpartition("/")[0] in LESSON_PACKAGES}
-    for package in LESSON_PACKAGES:
-        if f"{package}/holdfast-package.toml" not in lesson:
-            raise ValueError(f"missing lesson package: {package}")
-    return lesson
 
 
 def _run(args: list[str]) -> int:
@@ -120,7 +120,12 @@ def _run(args: list[str]) -> int:
     os.environ.pop("PYTHONPATH", None)
     os.environ["PYTHONNOUSERSITE"] = "1"
     handler = "holdfast_parser"
-    if args[0] == "lsp":
+    if args[0] == "holdfast":
+        handler = "holdfast"
+        args = args[1:]
+        if not args or args[0] not in ("test", "verify"):
+            raise ValueError("the installed holdfast command supports test and verify")
+    elif args[0] == "lsp":
         handler = "holdfast_lsp"
         args = args[1:]
         if len(args) != 2:
@@ -145,12 +150,12 @@ def main(args: list[str]) -> int:
         if len(extra) != 2:
             parser.error("install needs a new directory and the producer's manifest SHA-256")
         raw = (ROOT.parent / RECEIPT).read_bytes()
-        files = _inventory(raw, extra[1])
+        files, _ = _inventory(raw, extra[1])
         _publish(ROOT, Path(extra[0]), files, receipt=raw)
         print(f"Installed {len(files)} verified artifacts in {extra[0]}")
         return 0
     raw = (ROOT / RECEIPT).read_bytes()
-    files = _inventory(raw, (ROOT / "manifest.sha256").read_text(encoding="ascii"))
+    files, lesson = _inventory(raw, (ROOT / "manifest.sha256").read_text(encoding="ascii"))
     if command == "verify":
         if extra:
             parser.error("verify takes no arguments")
@@ -160,8 +165,8 @@ def main(args: list[str]) -> int:
     elif command == "new":
         if len(extra) != 1:
             parser.error("new needs a fresh directory")
-        _publish(ROOT, Path(extra[0]), _lesson(files))
-        print(f"Open {extra[0]}/examples/lookup.md")
+        _publish(ROOT, Path(extra[0]), lesson)
+        print(f"Open {extra[0]}/{GUIDE}")
     else:
         return _run(args)
     return 0

@@ -11,10 +11,12 @@ from string import Template
 from tempfile import TemporaryDirectory
 from typing import cast
 
+import starter
 from toolchain import (
     assurance_presets,
     contract_diff,
     corpus,
+    lookup_lesson,
     package_evidence,
     packages,
     parser,
@@ -37,11 +39,10 @@ LOCK = "reference/guide.lock.json"
 PAGE = "reference/index.html"
 SEARCH = "reference/search.mjs"
 INDEX = "reference/search.json"
-STARTER_LOCK = "examples/settings.lock.json"
 SIGNATURES = "reference/signatures.json"
 UPGRADE = "reference/finite-maps"
 MAP_LOCKS = {"v1": f"{UPGRADE}/baseline.lock", "v2": f"{UPGRADE}/candidate.lock"}
-FILES = (LOCK, PAGE, SEARCH, INDEX, STARTER_LOCK, SIGNATURES, *MAP_LOCKS.values(),
+FILES = (LOCK, PAGE, SEARCH, INDEX, starter.LOCK, SIGNATURES, *MAP_LOCKS.values(),
          *(f"{UPGRADE}/{name}" for name in release_upgrade.FILES))
 _TASKS = {"Look up a key", "Fill a buffer", "Decode bytes", "Find a proof"}
 _GUIDES = {"ownership", "contracts", "proofs", "errors", "traps"}
@@ -266,11 +267,11 @@ def render(
     """Reconstruct a page only after checking the imports, examples and reviewed catalog."""
     lock = artifacts / LOCK
     raw, closure, outputs = packages.checked_modules(root, artifacts, lock, linked_proofs=True)
-    starter = artifacts / STARTER_LOCK
-    starter_bytes, _, name, revision = packages.read_lock(starter)
+    starter_lock = artifacts / starter.LOCK
+    starter_bytes, _, name, revision = packages.read_lock(starter_lock)
     if (name, revision) != ("settings", "v1"):
         raise ValueError("lookup exercise requires settings@v1")
-    packages.recheck_locked_inputs(root, artifacts, starter, starter_bytes)
+    packages.recheck_locked_inputs(root, artifacts, starter_lock, starter_bytes)
     catalog_path = packages.package_directory(artifacts, closure.lock, "guide") / "catalog.toml"
     if closure.lock["root"] != ["guide", "v1"] or catalog_path.resolve() not in closure.files:
         raise ValueError("reference needs the locked guide@v1 catalog")
@@ -310,7 +311,7 @@ def publish(
         raise ValueError("reference destination follows a filesystem alias")
     (artifacts / UPGRADE).mkdir(parents=True, exist_ok=True)
     packages.lock_package(root, artifacts, "guide", "v1", artifacts / LOCK)
-    packages.lock_package(root, artifacts, "settings", "v1", artifacts / STARTER_LOCK)
+    packages.lock_package(root, artifacts, "settings", "v1", artifacts / starter.LOCK)
     for revision, rel in MAP_LOCKS.items():
         packages.lock_package(root, artifacts, "finite-maps", revision, artifacts / rel)
     for path, data in render(root, artifacts, replay_rocq=replay_rocq, releases=releases).items():
@@ -327,7 +328,7 @@ def build(root: Path, destination: Path, *, replay_rocq: bool) -> dict[str, obje
             raise ValueError("reference output requires a new directory and an unaliased path")
 
     check_target()
-    inputs = {root / name for name in ("examples/lookup.md", "examples/lookup.c", "lookup.cases.toml")}
+    inputs = {root / name for name in lookup_lesson.sources(root)}
     for package, revision in (("guide", "v1"), ("finite-maps", "v2")):
         inputs.update(packages.resolve(root, package, revision, {}).files)
     tracked = corpus.read_index(root).indexed
@@ -341,7 +342,7 @@ def build(root: Path, destination: Path, *, replay_rocq: bool) -> dict[str, obje
     with TemporaryDirectory(dir=target.parent) as directory:
         staging = Path(directory) / "library"
         for name, source in sources.items():
-            copied = staging / name
+            copied = staging / starter.project_path(name)
             copied.parent.mkdir(parents=True, exist_ok=True)
             copied.write_bytes(source.data)
         publish(root, staging, replay_rocq=replay_rocq)

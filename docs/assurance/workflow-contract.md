@@ -635,7 +635,7 @@ separately. Keep cold replay independent of the preview.
 
 #### Locked lookup feedback rehearsal
 
-Start each edit from a passing [lookup exercise](../../examples/lookup.md)
+Start each edit from a passing [lookup exercise](../../examples/lookup/README.md)
 and freeze the expected [case selection](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests).
 Generate a fresh lock for each edit. Separately check that the original lock
 rejects changed bytes. Use the [settings controls](../../tools/tests/test_holdfast_settings_lookup.py)
@@ -652,7 +652,8 @@ from the baseline after each edit and require it to stay stale. Explain each
 rerun or skip. Compare selected results with an independent clean run on
 the same inputs. Reject any missed failure or disagreement in source sites,
 goals or outcomes. Restore the original bytes and lock and run both
-[cases](../../lookup.cases.toml) offline. A skipped case earns no verdict.
+[cases](../../examples/lookup/holdfast.tests.template.toml) offline. A skipped
+case earns no verdict.
 
 Follow the [sampling protocol](#measurement-record-and-sampling). For each
 client and failing edit, include lock renewal in the time to the first useful
@@ -665,8 +666,9 @@ copy service.
 
 Run `python tools/run.py holdfast-parser measure-lookup-feedback` from the
 checkout to collect the [rehearsal report](../../tools/toolchain/lookup_feedback.py).
-The selected client uses a saved passing manifest. The fresh client runs
-the full manifest from a new directory without that baseline. Both rerun
+Both clients use the [standard test runner](../tooling/testing.md#select-tests-and-report-results).
+The selected client saves a passing baseline and runs affected cases.
+The fresh client runs the full suite in a new directory without that baseline. Both rerun
 the native case because its harness has untracked preprocessor inputs.
 The proof case depends on each changed module and the lock. A failed
 declaration graph forces a component recheck. The stale control submits a

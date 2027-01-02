@@ -5,7 +5,7 @@ import shutil
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, temporary_directory
-from toolchain import lookup_feedback as lesson
+from toolchain import lookup_lesson as lesson
 from toolchain import lsp_workspace, packages
 from toolchain.source import SourceSnapshot
 
@@ -15,11 +15,11 @@ ROOT = TOOLS.parent
 def _diagnostics() -> None:
     with temporary_directory() as directory:
         workspace = directory.resolve()
-        lesson._stage(ROOT, workspace)
+        lesson.stage(ROOT, workspace)
         lock = workspace / lesson.LOCK
         packages.lock_package(ROOT, workspace, "settings", "v1", lock)
         caller, search = workspace / lesson.CALLER, workspace / lesson.SEARCH
-        edits = lesson._edits(workspace)
+        edits = lesson.edits(workspace)
         original = caller.read_bytes()
         changed = edits[lesson.CALLER].replace(b"return Search.LowerBound", "return /* 🚀 */ Search.LowerBound".encode())
         document = SourceSnapshot(caller.as_uri(), 2, changed.decode(), 2)
